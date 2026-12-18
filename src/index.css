@@ -128,3 +128,618 @@
     @apply font-sans;
     }
 }
+
+/* ---- UPWARD: Sky Blue accent & glass surfaces (additive; preset tokens untouched) ---- */
+@theme inline {
+    --color-brand: var(--brand);
+    --color-brand-strong: var(--brand-strong);
+    --color-brand-soft: var(--brand-soft);
+    --color-brand-foreground: var(--brand-foreground);
+}
+
+:root {
+    --brand: var(--color-sky-600);
+    --brand-strong: var(--color-sky-700);
+    --brand-soft: var(--color-sky-50);
+    --brand-foreground: oklch(1 0 0);
+    --font-weight-medium: 400;
+    --font-weight-semibold: 400;
+    --font-weight-bold: 600;
+    --font-weight-extrabold: 700;
+}
+
+@layer base {
+  html { scroll-behavior: smooth; color-scheme: light; background: #fff; }
+  h1, h2, h3, h4, h5, h6, strong, b { font-weight: 400; }
+  .caret-blink {
+    animation: caret-blink 0.9s steps(1, end) infinite;
+  }
+  @keyframes caret-blink {
+    0%, 49% { opacity: 1; }
+    50%, 100% { opacity: 0; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+  }
+}
+
+@layer components {
+  /* Adaptive Padding: vertical padding scales with font-size (em),
+     horizontal padding adds optical half-leading (1lh - 1cap) / 2 */
+  .adaptive-pad {
+    --py: 0.5em;
+    --px: calc(var(--py) + (1lh - 1cap) / 2);
+    gap: var(--px);
+    padding: var(--py) var(--px);
+  }
+
+  .adaptive-pad-xs {
+    --py: 0.25em;
+    --px: calc(var(--py) + (1lh - 1cap) / 2);
+    gap: var(--px);
+    padding: var(--py) var(--px);
+  }
+
+  .adaptive-pad-sm {
+    --py: 0.375em;
+    --px: calc(var(--py) + (1lh - 1cap) / 2);
+    gap: var(--px);
+    padding: var(--py) var(--px);
+  }
+
+  .adaptive-pad-lg {
+    --py: 0.625em;
+    --px: calc(var(--py) + (1lh - 1cap) / 2);
+    gap: var(--px);
+    padding: var(--py) var(--px);
+  }
+
+  /* Opaque card surface for static (non-floating) blocks — no transparency, no glass */
+  .surface {
+    --r-outer: 22px;
+    border-radius: var(--r-outer) !important;
+    corner-shape: squircle;
+    background-color: #fff;
+    border: 1px solid rgb(226 232 240);
+    box-shadow:
+      0 10px 30px -16px rgba(15, 23, 42, 0.12),
+      0 2px 6px -2px rgba(15, 23, 42, 0.05);
+  }
+
+  @media (min-width: 640px) {
+    .surface {
+      --r-outer: 32px;
+    }
+  }
+
+  /* Touch-friendly hit targets & prevent iOS Safari auto-zoom on form inputs */
+  @media (pointer: coarse) {
+    :where([data-slot="button"], button[class*="adaptive-pad"], a[class*="adaptive-pad"]) {
+      min-height: 44px;
+    }
+
+    input:not([type="checkbox"]):not([type="radio"]),
+    textarea,
+    select {
+      font-size: 16px;
+    }
+  }
+
+  /* Concentric inner radius: innerRadius = max(6px, outerRadius - padding) */
+  .concentric {
+    border-radius: max(6px, calc(var(--r-outer, 32px) - var(--r-pad, 16px)));
+  }
+
+  /* Liquid glass is reserved for floating layers (dialogs, sticky panels) */
+  .glass {
+    --r-outer: 32px;
+    border-radius: var(--r-outer) !important;
+    corner-shape: squircle;
+    border: 1px solid rgba(226, 232, 240, 0.9);
+    background: linear-gradient(
+      135deg,
+      rgba(255, 255, 255, 0.95) 0%,
+      rgba(252, 254, 255, 0.92) 52%,
+      rgba(255, 255, 255, 0.95) 100%
+    );
+    box-shadow:
+      inset 0 1px 0 0 #fff,
+      0 16px 40px -18px rgba(15, 23, 42, 0.1),
+      0 2px 8px -2px rgba(15, 23, 42, 0.04);
+    -webkit-backdrop-filter: blur(20px) brightness(1.04);
+    backdrop-filter: blur(20px) brightness(1.04);
+  }
+  .page-bg {
+    background-image:
+      radial-gradient(60rem 28rem at 85% -5%, color-mix(in oklch, var(--color-sky-200) 55%, transparent), transparent 70%),
+      radial-gradient(40rem 24rem at -5% 10%, color-mix(in oklch, var(--color-sky-100) 80%, transparent), transparent 70%);
+    background-repeat: no-repeat;
+  }
+  .hero-draw {
+    stroke-dasharray: 1;
+    stroke-dashoffset: 0;
+    animation: hero-draw 1.8s ease-out 0.2s backwards;
+  }
+  @keyframes hero-draw {
+    from { stroke-dashoffset: 1; }
+    to { stroke-dashoffset: 0; }
+  }
+  .reveal {
+    opacity: 0;
+    transform: translateY(14px);
+    transition: opacity 0.6s ease, transform 0.6s ease;
+    transition-delay: var(--reveal-delay, 0ms);
+  }
+  .reveal[data-visible="true"] {
+    opacity: 1;
+    transform: none;
+  }
+  .hero-enter {
+    animation: hero-enter 0.75s cubic-bezier(0.16, 1, 0.3, 1) backwards;
+    animation-delay: var(--hero-delay, 0ms);
+  }
+  @keyframes hero-enter {
+    from {
+      opacity: 0;
+      transform: translateY(16px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+  .word-rise {
+    display: inline-block;
+    animation: word-rise 0.85s cubic-bezier(0.16, 1, 0.3, 1) backwards;
+    animation-delay: var(--word-delay, 0ms);
+  }
+  @keyframes word-rise {
+    from {
+      opacity: 0;
+      transform: translateY(115%);
+      filter: blur(4px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+      filter: blur(0);
+    }
+  }
+  .bg-drift-a {
+    animation: bg-drift-a 16s ease-in-out infinite alternate;
+  }
+  .bg-drift-b {
+    animation: bg-drift-b 20s ease-in-out infinite alternate;
+  }
+  .bg-drift-c {
+    animation: bg-drift-c 24s ease-in-out infinite alternate;
+  }
+  .bg-beam-h {
+    animation: bg-beam-h 9s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  }
+  .bg-beam-v {
+    animation: bg-beam-v 11s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  }
+  @keyframes bg-drift-a {
+    from { transform: translate3d(-4%, -2%, 0) scale(1); }
+    to { transform: translate3d(5%, 6%, 0) scale(1.08); }
+  }
+  @keyframes bg-drift-b {
+    from { transform: translate3d(4%, 3%, 0) scale(1.04); }
+    to { transform: translate3d(-6%, -4%, 0) scale(0.95); }
+  }
+  @keyframes bg-drift-c {
+    from { transform: translate3d(-2%, 4%, 0) scale(0.96); }
+    to { transform: translate3d(4%, -5%, 0) scale(1.06); }
+  }
+  @keyframes bg-beam-h {
+    0% { transform: translateX(-120%); opacity: 0; }
+    15% { opacity: 0.9; }
+    85% { opacity: 0.9; }
+    100% { transform: translateX(420%); opacity: 0; }
+  }
+  @keyframes bg-beam-v {
+    0% { transform: translateY(-120%); opacity: 0; }
+    15% { opacity: 0.8; }
+    85% { opacity: 0.8; }
+    100% { transform: translateY(420%); opacity: 0; }
+  }
+  .marquee-left {
+    animation: marquee-left var(--marquee-duration, 45s) linear infinite;
+  }
+  .marquee-right {
+    animation: marquee-right var(--marquee-duration, 45s) linear infinite;
+  }
+  @keyframes marquee-left {
+    from { transform: translate3d(0, 0, 0); }
+    to { transform: translate3d(-50%, 0, 0); }
+  }
+  @keyframes marquee-right {
+    from { transform: translate3d(-50%, 0, 0); }
+    to { transform: translate3d(0, 0, 0); }
+  }
+  .caret-blink {
+    animation: caret-blink 0.9s steps(1, end) infinite;
+  }
+  @keyframes caret-blink {
+    0%, 49% { opacity: 1; }
+    50%, 100% { opacity: 0; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .reveal { opacity: 1; transform: none; transition: none; }
+    .hero-enter, .word-rise, .letter-wave, .bg-drift-a, .bg-drift-b, .bg-drift-c, .bg-beam-h, .bg-beam-v, .marquee-left, .marquee-right { animation: none; }
+  }
+  @media print {
+    header, footer, .no-print { display: none !important; }
+    body, main { background: #fff !important; margin: 0 !important; padding: 0 !important; }
+    .glass { background: transparent !important; border: none !important; box-shadow: none !important; padding: 0 !important; }
+    .resume-print-area { border: none !important; box-shadow: none !important; }
+  }
+
+  /* Custom thin themed scrollbar (standard + WebKit fallback) */
+  .custom-scroll {
+    --scrollbar-thumb: #64748b;
+    --scrollbar-track: transparent;
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  }
+
+  @supports not (scrollbar-color: auto) {
+    .custom-scroll {
+      scrollbar-width: auto;
+    }
+
+    .custom-scroll::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+
+    .custom-scroll::-webkit-scrollbar-track {
+      background: var(--scrollbar-track);
+    }
+
+    .custom-scroll::-webkit-scrollbar-thumb {
+      background: var(--scrollbar-thumb);
+      border-radius: 9999px;
+    }
+  }
+
+  /* ---- Tactile button press scale (1 -> 0.96 -> 1) on compositor ---- */
+  @media (prefers-reduced-motion: no-preference) {
+    :where(
+      button:not(:disabled):not([role="tab"]):not([data-no-press]),
+      [data-slot="button"]:not(:disabled):not([data-no-press]),
+      a[data-pressable="true"],
+      a[class*="group/button"]
+    ) {
+      scale: 1;
+      transition:
+        scale 220ms cubic-bezier(0.22, 1, 0.36, 1),
+        background-color 150ms ease,
+        border-color 150ms ease,
+        color 150ms ease,
+        opacity 150ms ease;
+    }
+
+    :where(
+      button:not(:disabled):not([role="tab"]):not([data-no-press]),
+      [data-slot="button"]:not(:disabled):not([data-no-press]),
+      a[data-pressable="true"],
+      a[class*="group/button"]
+    ):is(:active, [data-pressing="true"]) {
+      scale: 0.96;
+      transition:
+        scale 95ms cubic-bezier(0.22, 1, 0.36, 1),
+        background-color 150ms ease,
+        border-color 150ms ease,
+        color 150ms ease,
+        opacity 150ms ease;
+    }
+
+    :where(
+      button:not(:disabled):not([role="tab"]):not([data-no-press]),
+      [data-slot="button"]:not(:disabled):not([data-no-press]),
+      a[data-pressable="true"],
+      a[class*="group/button"]
+    )[data-resizing="true"] {
+      transition:
+        width 260ms cubic-bezier(0.22, 1, 0.36, 1),
+        scale 220ms cubic-bezier(0.22, 1, 0.36, 1),
+        background-color 150ms ease,
+        border-color 150ms ease,
+        color 150ms ease,
+        opacity 150ms ease;
+    }
+
+    :where(
+      button:not(:disabled):not([role="tab"]):not([data-no-press]),
+      [data-slot="button"]:not(:disabled):not([data-no-press]),
+      a[data-pressable="true"],
+      a[class*="group/button"]
+    )[data-resizing="true"]:is(:active, [data-pressing="true"]) {
+      transition:
+        width 260ms cubic-bezier(0.22, 1, 0.36, 1),
+        scale 95ms cubic-bezier(0.22, 1, 0.36, 1),
+        background-color 150ms ease,
+        border-color 150ms ease,
+        color 150ms ease,
+        opacity 150ms ease;
+    }
+  }
+
+  /* ---- Smooth state morphing for changing badges, labels, tabs & panels ---- */
+  @keyframes state-morph-in {
+    from {
+      opacity: 0;
+      scale: 0.97;
+      translate: 0 3px;
+    }
+    to {
+      opacity: 1;
+      scale: 1;
+      translate: 0 0;
+    }
+  }
+
+  @keyframes inline-morph-in {
+    from {
+      opacity: 0;
+      scale: 0.94;
+    }
+    to {
+      opacity: 1;
+      scale: 1;
+    }
+  }
+
+  @keyframes heart-pop {
+    0% {
+      scale: 0.75;
+    }
+    40% {
+      scale: 1.32;
+    }
+    70% {
+      scale: 0.92;
+    }
+    100% {
+      scale: 1;
+    }
+  }
+
+  @keyframes heart-ring {
+    0% {
+      scale: 0.5;
+      opacity: 0.75;
+    }
+    100% {
+      scale: 1.9;
+      opacity: 0;
+    }
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .state-morph {
+      animation: state-morph-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+
+    .inline-morph {
+      animation: inline-morph-in 190ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+
+    .heart-pop {
+      animation: heart-pop 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+
+    .heart-ring {
+      animation: heart-ring 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+  }
+
+  /* ---- Semantic in-place Skeleton loading system (aria-busy="true") ---- */
+  .skeleton[aria-busy="true"] {
+    --skeleton-tone: color-mix(in oklab, var(--background, #ffffff) 88%, var(--foreground, #0f172a) 12%);
+    --skeleton-highlight: color-mix(in oklab, var(--background, #ffffff) 96%, var(--foreground, #0f172a) 4%);
+    pointer-events: none;
+    user-select: none;
+  }
+
+  .skeleton[aria-busy="true"] :is(.reveal, .hero-enter, [class*="animate-in"]) {
+    opacity: 1 !important;
+    transform: none !important;
+    animation: none !important;
+    transition: none !important;
+  }
+
+  /* Guarantee zero raw text or SVG icons ever leak through a loading skeleton */
+  .skeleton[aria-busy="true"] * {
+    color: transparent !important;
+    -webkit-text-fill-color: transparent !important;
+    text-decoration: none !important;
+    caret-color: transparent !important;
+  }
+
+  .skeleton[aria-busy="true"] svg {
+    visibility: hidden !important;
+  }
+
+  .skeleton[aria-busy="true"] [data-skeleton-track="true"] {
+    background-color: var(--skeleton-tone) !important;
+  }
+
+  /* 1. Text blocks -> clean rounded skeleton bars */
+  .skeleton[aria-busy="true"] :is(
+    h1,
+    h2,
+    h3,
+    h4,
+    p,
+    dt,
+    dd,
+    label,
+    legend,
+    time,
+    figcaption
+  ):not(:has(:is(input, textarea, select, button, [data-slot="button"]))) {
+    min-block-size: 1lh;
+    border-radius: 10px;
+    overflow: hidden;
+    background-color: var(--skeleton-tone) !important;
+    border-color: transparent !important;
+    box-shadow: none !important;
+  }
+
+  .skeleton[aria-busy="true"] :is(h1, h2, h3, h4, p, dt, dd, legend, time, figcaption) * {
+    background-color: transparent !important;
+    background-image: none !important;
+    border-color: transparent !important;
+    visibility: hidden !important;
+  }
+
+  /* 2. Standalone inline text spans, pills, badges, avatars & leaf links */
+  .skeleton[aria-busy="true"] :is(
+    [data-slot="badge"],
+    span[class*="bg-"],
+    span:not(:empty):not([aria-hidden="true"]):not(:has(:is(h1, h2, h3, h4, p, div, ul, ol, button, input))),
+    a:where(:not([data-slot="button"]):not([class*="adaptive-pad"]):not(:has(:is(div, section, article, h1, h2, h3, h4, p, img))))
+  ) {
+    border-radius: 8px;
+    background-color: var(--skeleton-tone) !important;
+    background-image: none !important;
+    border-color: transparent !important;
+    box-shadow: none !important;
+  }
+
+  .skeleton[aria-busy="true"] :is([data-slot="badge"], span[class*="bg-"]) * {
+    visibility: hidden !important;
+    background-color: transparent !important;
+    background-image: none !important;
+  }
+
+  /* 3. Media (images, video, canvas) -> rounded skeleton surfaces */
+  .skeleton[aria-busy="true"] :is(img, video, canvas) {
+    border-radius: 12px;
+    background-color: var(--skeleton-tone) !important;
+    object-position: -9999px 0;
+  }
+
+  /* 4. Interactive controls (real buttons, inputs, selects, textareas — never structural wrapper buttons) */
+  .skeleton[aria-busy="true"] :is(
+    [data-slot="button"],
+    a[class*="adaptive-pad"],
+    button:not([data-skeleton-container]):not(:has(:is(div, h1, h2, h3, h4, p, ul, ol))),
+    input,
+    select,
+    textarea
+  ) {
+    border-radius: 12px;
+    border-color: transparent !important;
+    background-color: var(--skeleton-tone) !important;
+    background-image: none !important;
+    box-shadow: none !important;
+  }
+
+  .skeleton[aria-busy="true"] :is(input, textarea)::placeholder {
+    color: transparent !important;
+    -webkit-text-fill-color: transparent !important;
+  }
+
+  .skeleton[aria-busy="true"] :is(
+    [data-slot="button"],
+    a[class*="adaptive-pad"],
+    button:not([data-skeleton-container]):not(:has(:is(div, h1, h2, h3, h4, p, ul, ol)))
+  ) > * {
+    visibility: hidden !important;
+  }
+
+  /* Preserve explicit Tailwind corner radii on pills, circles, avatars & rounded cards/buttons */
+  .skeleton[aria-busy="true"] .rounded-full {
+    border-radius: 9999px !important;
+  }
+  .skeleton[aria-busy="true"] .rounded-2xl {
+    border-radius: 1rem !important;
+  }
+  .skeleton[aria-busy="true"] .rounded-xl {
+    border-radius: 0.75rem !important;
+  }
+  .skeleton[aria-busy="true"] .rounded-lg {
+    border-radius: 0.5rem !important;
+  }
+
+  @keyframes skeleton-shimmer {
+    from {
+      background-position: 100% 0;
+    }
+    to {
+      background-position: -100% 0;
+    }
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .skeleton[aria-busy="true"] :is(
+      h1,
+      h2,
+      h3,
+      h4,
+      p,
+      dt,
+      dd,
+      label,
+      legend,
+      time,
+      figcaption,
+      [data-slot="badge"],
+      span[class*="bg-"],
+      span:not(:empty):not([aria-hidden="true"]):not(:has(:is(h1, h2, h3, h4, p, div, ul, ol, button, input))),
+      a:where(:not([data-slot="button"]):not([class*="adaptive-pad"]):not(:has(:is(div, section, article, h1, h2, h3, h4, p, img)))),
+      img,
+      video,
+      canvas,
+      [data-slot="button"],
+      a[class*="adaptive-pad"],
+      button:not([data-skeleton-container]):not(:has(:is(div, h1, h2, h3, h4, p, ul, ol))),
+      input,
+      select,
+      textarea
+    ):not(:has(:is(input, textarea, select, button, [data-slot="button"]))) {
+      background-image: linear-gradient(
+        110deg,
+        transparent 35%,
+        var(--skeleton-highlight) 50%,
+        transparent 65%
+      ) !important;
+      background-size: 220% 100%;
+      background-attachment: fixed;
+      animation: skeleton-shimmer 1.5s linear infinite;
+    }
+  }
+
+  @media (forced-colors: active) {
+    .skeleton[aria-busy="true"] {
+      --skeleton-tone: GrayText;
+      --skeleton-highlight: GrayText;
+    }
+
+    .skeleton[aria-busy="true"] :is(
+      h1,
+      h2,
+      h3,
+      h4,
+      p,
+      dt,
+      dd,
+      a,
+      input,
+      select,
+      textarea,
+      button,
+      [data-slot="button"],
+      [data-slot="badge"],
+      img,
+      video,
+      canvas
+    ) {
+      forced-color-adjust: none;
+    }
+  }
+}
