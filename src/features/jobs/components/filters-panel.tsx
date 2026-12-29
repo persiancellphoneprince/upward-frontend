@@ -1,4 +1,3 @@
-import { categories } from "@/data/mock/categories"
 import {
   employmentOptions,
   experienceOptions,
@@ -10,6 +9,7 @@ import {
   scheduleOptions,
 } from "../lib/filter-options"
 import type { FilterKey, JobFilters } from "../lib/filters"
+import { useJobsStore } from "../lib/jobs-store"
 import { MultiSelectField, SalaryField, SelectField } from "./filter-fields"
 
 
@@ -22,6 +22,7 @@ export function FiltersPanel({
   onChange: (f: JobFilters) => void
   fields: FilterKey[]
 }) {
+  const { categories } = useJobsStore()
   const set = (patch: Partial<JobFilters>) => onChange({ ...filters, ...patch })
 
   const render = (key: FilterKey) => {

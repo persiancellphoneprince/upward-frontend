@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from "react"
 
+import { ApiError, apiRequest, getErrorMessage } from "@/lib/api-client"
+
 export type AuthRole = "seeker" | "employer" | "admin"
 
 export interface AuthUser {
@@ -10,8 +12,6 @@ export interface AuthUser {
   companyName?: string
   specialty?: string
   email: string
-  /** Demo only: stored in plain text in localStorage because there is no backend yet. */
-  password: string
 }
 
 export interface RegisterInput {
@@ -22,104 +22,94 @@ export interface RegisterInput {
   specialty?: string
   email: string
   password: string
+  agree?: boolean
 }
 
-type AuthResult = { ok: true; user: AuthUser } | { ok: false; error: string; field?: "email" | "password" }
+export type AuthResult =
+  | { ok: true; user: AuthUser }
+  | {
+      ok: false
+      error: string
+      field?: "email" | "password" | "companyName" | "fullName" | "agree"
+      fields?: Record<string, string>
+    }
 
 interface AuthSnapshot {
-  users: AuthUser[]
-  currentId: string | null
+  user: AuthUser | null
+  ready: boolean
+  error: string | null
 }
 
-const USERS_KEY = "upward.users"
-const SESSION_KEY = "upward.session"
-
-const seedUsers: AuthUser[] = [
-  {
-    id: "demo-seeker",
-    role: "seeker",
-    fullName: "Иван Петров",
-    specialty: "Frontend-разработчик",
-    email: "seeker@upward.demo",
-    password: "demo123",
-  },
-  {
-    id: "demo-employer",
-    role: "employer",
-    fullName: "Алина Смирнова",
-    companyName: "Skyline Tech",
-    specialty: "Разработка ПО",
-    email: "employer@upward.demo",
-    password: "demo123",
-  },
-  {
-    id: "demo-admin",
-    role: "admin",
-    fullName: "Модератор Upward",
-    email: "admin@upward.demo",
-    password: "demo123",
-  },
-]
-
-const normalizeEmail = (email: string) => email.trim().toLowerCase()
-
-function load(): AuthSnapshot {
-  try {
-    const rawUsers = window.localStorage.getItem(USERS_KEY)
-    const parsed = rawUsers ? (JSON.parse(rawUsers) as AuthUser[]) : null
-    const baseUsers = Array.isArray(parsed) && parsed.length > 0 ? parsed : seedUsers
-    // Ensure new seed accounts (e.g. demo-admin) exist even if localStorage was initialized earlier
-    const missingSeeds = seedUsers.filter((seed) => !baseUsers.some((u) => u.email === seed.email))
-    const users = missingSeeds.length > 0 ? [...baseUsers, ...missingSeeds] : baseUsers
-    const sessionId =
-      window.localStorage.getItem(SESSION_KEY) ?? window.sessionStorage.getItem(SESSION_KEY)
-    const currentId = users.some((u) => u.id === sessionId) ? sessionId : null
-    return { users, currentId }
-  } catch {
-    return { users: seedUsers, currentId: null }
-  }
+let snapshot: AuthSnapshot = {
+  user: null,
+  ready: false,
+  error: null,
 }
 
-let snapshot: AuthSnapshot = load()
 const listeners = new Set<() => void>()
+const authChangeListeners = new Set<(user: AuthUser | null) => void>()
 
-function commit(next: AuthSnapshot, remember = true) {
+function commit(next: AuthSnapshot, notifyAuthChange = false) {
+  const prevUserId = snapshot.user?.id ?? null
+  const prevRole = snapshot.user?.role ?? null
   snapshot = next
-  try {
-    window.localStorage.setItem(USERS_KEY, JSON.stringify(next.users))
-    if (next.currentId) {
-      if (remember) {
-        window.localStorage.setItem(SESSION_KEY, next.currentId)
-        window.sessionStorage.removeItem(SESSION_KEY)
-      } else {
-        window.sessionStorage.setItem(SESSION_KEY, next.currentId)
-        window.localStorage.removeItem(SESSION_KEY)
-      }
-    } else {
-      window.localStorage.removeItem(SESSION_KEY)
-      window.sessionStorage.removeItem(SESSION_KEY)
-    }
-  } catch {
-    // storage may be unavailable (private mode) — state still works for this tab
-  }
   listeners.forEach((l) => l())
+
+  const nextUserId = next.user?.id ?? null
+  const nextRole = next.user?.role ?? null
+  if (notifyAuthChange || prevUserId !== nextUserId || prevRole !== nextRole) {
+    authChangeListeners.forEach((cb) => cb(next.user))
+  }
+}
+
+export function onAuthChange(cb: (user: AuthUser | null) => void): () => void {
+  authChangeListeners.add(cb)
+  return () => {
+    authChangeListeners.delete(cb)
+  }
+}
+
+export function getCurrentAuthUser(): AuthUser | null {
+  return snapshot.user
+}
+
+let initPromise: Promise<AuthUser | null> | null = null
+
+export async function refreshAuth(): Promise<AuthUser | null> {
+  try {
+    const data = await apiRequest<{ user: AuthUser }>("/api/auth/me", {
+      method: "GET",
+    })
+    commit({ user: data.user ?? null, ready: true, error: null }, true)
+    return data.user ?? null
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 401) {
+      commit({ user: null, ready: true, error: null }, true)
+      return null
+    }
+    commit(
+      {
+        user: null,
+        ready: true,
+        error: getErrorMessage(err, "Не удалось проверить сессию."),
+      },
+      true
+    )
+    return null
+  }
+}
+
+function ensureInitialized() {
+  if (!initPromise) {
+    initPromise = refreshAuth()
+  }
 }
 
 function subscribe(listener: () => void) {
+  ensureInitialized()
   listeners.add(listener)
-
-  // keep several tabs in sync
-  const onStorage = (e: StorageEvent) => {
-    if (e.key === USERS_KEY || e.key === SESSION_KEY) {
-      snapshot = load()
-      listener()
-    }
-  }
-  window.addEventListener("storage", onStorage)
-
   return () => {
     listeners.delete(listener)
-    window.removeEventListener("storage", onStorage)
   }
 }
 
@@ -144,7 +134,8 @@ export function displayName(user: Pick<AuthUser, "fullName" | "companyName" | "r
   return user.role === "employer" && user.companyName ? user.companyName : user.fullName
 }
 
-const SURNAME_SUFFIX_RE = /(ов|ев|ёв|ин|ын|ова|ева|ёва|ина|ына|ский|цкий|ская|цкая|енко|улы|қызы|кызы)$/i
+const SURNAME_SUFFIX_RE =
+  /(ов|ев|ёв|ин|ын|ова|ева|ёва|ина|ына|ский|цкий|ская|цкая|енко|улы|қызы|кызы)$/i
 
 export function getFirstName(user: Pick<AuthUser, "fullName" | "firstName"> | null): string {
   if (!user) return "друг"
@@ -164,48 +155,107 @@ export function getInitials(user: Pick<AuthUser, "fullName" | "companyName" | "r
   return letters.toUpperCase()
 }
 
-function register(input: RegisterInput): AuthResult {
-  const email = normalizeEmail(input.email)
-  if (snapshot.users.some((u) => u.email === email)) {
-    return { ok: false, field: "email", error: "Аккаунт с таким email уже существует" }
+async function register(input: RegisterInput): Promise<AuthResult> {
+  try {
+    const payload = {
+      role: input.role,
+      fullName: input.fullName.trim(),
+      ...(input.role === "employer" && input.companyName?.trim()
+        ? { companyName: input.companyName.trim() }
+        : {}),
+      ...(input.specialty?.trim() ? { specialty: input.specialty.trim() } : {}),
+      email: input.email.trim().toLowerCase(),
+      password: input.password,
+      agree: input.agree ?? true,
+    }
+    const data = await apiRequest<{ user: AuthUser }>("/api/auth/register", {
+      method: "POST",
+      body: payload,
+    })
+    const user = data?.user ?? (await refreshAuth())
+    if (!user) {
+      return { ok: false, error: "Не удалось получить данные пользователя после регистрации." }
+    }
+    commit({ user, ready: true, error: null }, true)
+    return { ok: true, user }
+  } catch (err) {
+    if (err instanceof ApiError) {
+      const field =
+        err.status === 409
+          ? "email"
+          : (Object.keys(err.fields ?? {})[0] as
+              | "email"
+              | "password"
+              | "companyName"
+              | "fullName"
+              | "agree"
+              | undefined)
+      return {
+        ok: false,
+        error: err.message,
+        field,
+        fields: err.fields,
+      }
+    }
+    return { ok: false, error: getErrorMessage(err, "Не удалось зарегистрироваться.") }
   }
-
-  const user: AuthUser = {
-    id: `u-${Date.now().toString(36)}`,
-    role: input.role,
-    fullName: input.fullName.trim(),
-    firstName: input.firstName?.trim() || undefined,
-    companyName: input.companyName?.trim() || undefined,
-    specialty: input.specialty?.trim() || undefined,
-    email,
-    password: input.password,
-  }
-
-  commit({ users: [...snapshot.users, user], currentId: user.id })
-  return { ok: true, user }
 }
 
-function login(emailRaw: string, password: string, remember = true): AuthResult {
-  const email = normalizeEmail(emailRaw)
-  const user = snapshot.users.find((u) => u.email === email)
-
-  if (!user) {
-    return { ok: false, field: "email", error: "Аккаунт с таким email не найден" }
+async function login(emailRaw: string, password: string, remember = true): Promise<AuthResult> {
+  try {
+    const data = await apiRequest<{ user: AuthUser }>("/api/auth/login", {
+      method: "POST",
+      body: {
+        email: emailRaw.trim().toLowerCase(),
+        password,
+        remember,
+      },
+    })
+    const user = data?.user ?? (await refreshAuth())
+    if (!user) {
+      return { ok: false, error: "Не удалось восстановить сессию после входа." }
+    }
+    commit({ user, ready: true, error: null }, true)
+    return { ok: true, user }
+  } catch (err) {
+    if (err instanceof ApiError) {
+      const field =
+        err.status === 401
+          ? "password"
+          : (Object.keys(err.fields ?? {})[0] as "email" | "password" | undefined)
+      return {
+        ok: false,
+        error: err.message,
+        field,
+        fields: err.fields,
+      }
+    }
+    return { ok: false, error: getErrorMessage(err, "Не удалось выполнить вход.") }
   }
-  if (user.password !== password) {
-    return { ok: false, field: "password", error: "Неверный пароль" }
-  }
-
-  commit({ ...snapshot, currentId: user.id }, remember)
-  return { ok: true, user }
 }
 
-function logout() {
-  commit({ ...snapshot, currentId: null })
+async function logout(): Promise<void> {
+  try {
+    await apiRequest<void>("/api/auth/logout", {
+      method: "POST",
+      body: {},
+    })
+  } catch {
+    // Even if cookie already expired (401), clear local state
+  } finally {
+    commit({ user: null, ready: true, error: null }, true)
+  }
 }
 
 export function useAuth() {
   const state = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
-  const user = state.users.find((u) => u.id === state.currentId) ?? null
-  return { user, register, login, logout }
+  return {
+    user: state.user,
+    authReady: state.ready,
+    authError: state.error,
+    register,
+    login,
+    logout,
+    refreshAuth,
+  }
 }

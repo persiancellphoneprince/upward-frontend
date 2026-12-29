@@ -9,7 +9,7 @@ import { useJobsStore } from "@/features/jobs/lib/jobs-store"
 import { formatPosted, formatSalary } from "@/lib/format"
 
 export function LatestJobsSection() {
-  const { allJobs } = useJobsStore()
+  const { allJobs, loading, error } = useJobsStore()
   const latest = [...allJobs].sort((a, b) => a.postedDaysAgo - b.postedDaysAgo).slice(0, 5)
 
   return (
@@ -23,8 +23,25 @@ export function LatestJobsSection() {
       </Reveal>
 
       <Reveal delay={60}>
-        <div className="mx-4 h-px bg-slate-200/70" aria-hidden />
-        <ul>
+        {error ? (
+          <div
+            role="alert"
+            className="rounded-2xl border border-rose-200 bg-rose-50/70 px-5 py-6 text-center text-sm text-rose-700"
+          >
+            {error}
+          </div>
+        ) : loading && latest.length === 0 ? (
+          <div className="surface p-8 text-center text-sm text-muted-foreground">
+            Загружаем актуальные вакансии…
+          </div>
+        ) : latest.length === 0 ? (
+          <div className="surface p-8 text-center text-sm text-muted-foreground">
+            Актуальных вакансий пока нет.
+          </div>
+        ) : (
+          <>
+            <div className="mx-4 h-px bg-slate-200/70" aria-hidden />
+            <ul>
           {latest.map((job, idx) => (
             <li key={job.id}>
               {idx > 0 && <div className="mx-4 h-px bg-slate-200/70" aria-hidden />}
@@ -70,8 +87,10 @@ export function LatestJobsSection() {
               </Link>
             </li>
           ))}
-        </ul>
-        <div className="mx-4 h-px bg-slate-200/70" aria-hidden />
+            </ul>
+            <div className="mx-4 h-px bg-slate-200/70" aria-hidden />
+          </>
+        )}
       </Reveal>
     </section>
   )

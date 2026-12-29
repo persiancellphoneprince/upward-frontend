@@ -1,118 +1,183 @@
 import { useSyncExternalStore } from "react"
 
-import { initialFavoriteCollections, initialFavorites } from "@/data/mock/dashboard"
+import { getCurrentAuthUser, onAuthChange } from "@/features/auth/lib/auth-store"
+import { ApiError, apiRequest, getErrorMessage } from "@/lib/api-client"
 import type { FavoriteItem } from "@/types/dashboard"
 
 export interface SavedFavorite extends FavoriteItem {
   note?: string
 }
 
-interface FavoritesSnapshot {
+interface FavoritesState {
   items: SavedFavorite[]
   collections: string[]
+  loading: boolean
+  loaded: boolean
+  error: string | null
 }
 
-const STORAGE_KEY = "upward.favorites"
+const DEFAULT_COLLECTION = "Приоритетные"
 
-const defaultSnapshot: FavoritesSnapshot = {
-  items: initialFavorites.map((f) =>
-    f.jobId === "1"
-      ? { ...f, note: "Подготовить портфолио и уточнить условия релокации" }
-      : { ...f }
-  ),
-  collections: initialFavoriteCollections,
+let state: FavoritesState = {
+  items: [],
+  collections: [DEFAULT_COLLECTION],
+  loading: false,
+  loaded: false,
+  error: null,
 }
 
-function load(): FavoritesSnapshot {
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY)
-    if (!raw) return defaultSnapshot
-    const parsed = JSON.parse(raw) as Partial<FavoritesSnapshot>
-    if (!Array.isArray(parsed.items) || !Array.isArray(parsed.collections)) return defaultSnapshot
-    return {
-      items: parsed.items,
-      collections: parsed.collections.length > 0 ? parsed.collections : initialFavoriteCollections,
-    }
-  } catch {
-    return defaultSnapshot
-  }
-}
-
-let snapshot: FavoritesSnapshot = load()
 const listeners = new Set<() => void>()
 
-function commit(next: FavoritesSnapshot) {
-  snapshot = next
-  try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
-  } catch {
-    // ignore storage errors
-  }
+function setState(patch: Partial<FavoritesState>) {
+  state = { ...state, ...patch }
   listeners.forEach((l) => l())
 }
 
-function subscribe(listener: () => void) {
-  listeners.add(listener)
-  const onStorage = (e: StorageEvent) => {
-    if (e.key === STORAGE_KEY) {
-      snapshot = load()
-      listener()
-    }
+export async function refreshFavorites(): Promise<void> {
+  const user = getCurrentAuthUser()
+  if (!user || user.role !== "seeker") {
+    setState({
+      items: [],
+      collections: [DEFAULT_COLLECTION],
+      loading: false,
+      loaded: false,
+      error: null,
+    })
+    return
   }
-  window.addEventListener("storage", onStorage)
+
+  setState({ loading: true, error: null })
+  try {
+    const res = await apiRequest<{ items: SavedFavorite[]; collections: string[] }>(
+      "/api/me/favorites",
+      { method: "GET" }
+    )
+    const items = Array.isArray(res?.items) ? res.items : []
+    const cols =
+      Array.isArray(res?.collections) && res.collections.length > 0
+        ? res.collections
+        : [DEFAULT_COLLECTION]
+    setState({ items, collections: cols, loading: false, loaded: true, error: null })
+  } catch (err) {
+    if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+      setState({
+        items: [],
+        collections: [DEFAULT_COLLECTION],
+        loading: false,
+        loaded: true,
+        error: null,
+      })
+      return
+    }
+    setState({
+      loading: false,
+      loaded: true,
+      error: getErrorMessage(err, "Не удалось загрузить избранное."),
+    })
+  }
+}
+
+onAuthChange((user) => {
+  if (user?.role === "seeker") {
+    void refreshFavorites()
+  } else {
+    setState({
+      items: [],
+      collections: [DEFAULT_COLLECTION],
+      loading: false,
+      loaded: false,
+      error: null,
+    })
+  }
+})
+
+function ensureLoaded() {
+  const user = getCurrentAuthUser()
+  if (user?.role === "seeker" && !state.loaded && !state.loading) {
+    void refreshFavorites()
+  }
+}
+
+function subscribe(listener: () => void) {
+  ensureLoaded()
+  listeners.add(listener)
   return () => {
     listeners.delete(listener)
-    window.removeEventListener("storage", onStorage)
   }
 }
 
-const getSnapshot = () => snapshot
+const getSnapshot = () => state
 
-function saveFavorite(jobId: string, collection: string, note: string) {
-  const cleanNote = note.trim() || undefined
-  const col = collection.trim() || snapshot.collections[0] || "Приоритетные"
-  const collections = snapshot.collections.includes(col)
-    ? snapshot.collections
-    : [...snapshot.collections, col]
-
-  const exists = snapshot.items.some((i) => i.jobId === jobId)
+async function saveFavorite(jobId: string, collection: string, note: string): Promise<void> {
+  const col = collection.trim() || state.collections[0] || DEFAULT_COLLECTION
+  const cleanNote = note.trim()
+  const res = await apiRequest<{ favorite: SavedFavorite }>(
+    `/api/me/favorites/${encodeURIComponent(jobId)}`,
+    {
+      method: "PUT",
+      body: {
+        collection: col,
+        ...(cleanNote ? { note: cleanNote } : {}),
+      },
+    }
+  )
+  const fav = res?.favorite ?? { jobId, collection: col, note: cleanNote || undefined }
+  const collections = state.collections.includes(fav.collection)
+    ? state.collections
+    : [...state.collections, fav.collection]
+  const exists = state.items.some((i) => i.jobId === jobId)
   const items = exists
-    ? snapshot.items.map((i) => (i.jobId === jobId ? { ...i, collection: col, note: cleanNote } : i))
-    : [{ jobId, collection: col, note: cleanNote }, ...snapshot.items]
-
-  commit({ items, collections })
+    ? state.items.map((i) => (i.jobId === jobId ? fav : i))
+    : [fav, ...state.items]
+  setState({ items, collections })
 }
 
-function updateNote(jobId: string, note: string) {
-  const cleanNote = note.trim() || undefined
-  commit({
-    ...snapshot,
-    items: snapshot.items.map((i) => (i.jobId === jobId ? { ...i, note: cleanNote } : i)),
+async function updateNote(jobId: string, note: string): Promise<void> {
+  const res = await apiRequest<{ favorite: SavedFavorite }>(
+    `/api/me/favorites/${encodeURIComponent(jobId)}/note`,
+    {
+      method: "PATCH",
+      body: { note: note.trim() },
+    }
+  )
+  const updated = res?.favorite
+  setState({
+    items: state.items.map((i) =>
+      i.jobId === jobId ? (updated ?? { ...i, note: note.trim() || undefined }) : i
+    ),
   })
 }
 
-function removeFavorite(jobId: string) {
-  commit({
-    ...snapshot,
-    items: snapshot.items.filter((i) => i.jobId !== jobId),
+async function removeFavorite(jobId: string): Promise<void> {
+  await apiRequest<void>(`/api/me/favorites/${encodeURIComponent(jobId)}`, {
+    method: "DELETE",
   })
+  setState({ items: state.items.filter((i) => i.jobId !== jobId) })
 }
 
-function addCollection(name: string) {
+async function addCollection(name: string): Promise<void> {
   const trimmed = name.trim()
-  if (!trimmed || snapshot.collections.includes(trimmed)) return
-  commit({
-    ...snapshot,
-    collections: [...snapshot.collections, trimmed],
+  if (!trimmed || state.collections.includes(trimmed)) return
+  const res = await apiRequest<{ name: string }>("/api/me/favorite-collections", {
+    method: "POST",
+    body: { name: trimmed },
   })
+  const added = res?.name || trimmed
+  if (!state.collections.includes(added)) {
+    setState({ collections: [...state.collections, added] })
+  }
 }
 
 export function useFavorites() {
-  const state = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
+  const s = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
   return {
-    favorites: state.items,
-    collections: state.collections,
-    getFavorite: (jobId: string) => state.items.find((i) => i.jobId === jobId) ?? null,
+    favorites: s.items,
+    collections: s.collections,
+    loading: s.loading,
+    loaded: s.loaded,
+    error: s.error,
+    refreshFavorites,
+    getFavorite: (jobId: string) => s.items.find((i) => i.jobId === jobId) ?? null,
     saveFavorite,
     updateNote,
     removeFavorite,

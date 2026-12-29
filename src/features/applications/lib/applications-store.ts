@@ -1,12 +1,13 @@
 import { useSyncExternalStore } from "react"
 
-import { initialSeekerApplications } from "@/data/mock/dashboard"
-import { formatSalary } from "@/lib/format"
+import { getCurrentAuthUser, onAuthChange } from "@/features/auth/lib/auth-store"
+import { ApiError, apiRequest, getErrorMessage } from "@/lib/api-client"
 import type { ApplicationStatus, HiringStageId, SeekerApplication } from "@/types/dashboard"
 import type { Job } from "@/types/job"
 import type { ResumeDraft } from "@/types/resume"
 
 export interface StoredApplication extends SeekerApplication {
+  resumeId?: string
   coverLetter?: string
   resumeDraft?: ResumeDraft
   stageIndex?: number
@@ -14,7 +15,26 @@ export interface StoredApplication extends SeekerApplication {
   nextEvent?: string
 }
 
-const STORAGE_KEY = "upward.applications"
+interface ApplicationsState {
+  applications: StoredApplication[]
+  loading: boolean
+  loaded: boolean
+  error: string | null
+}
+
+let state: ApplicationsState = {
+  applications: [],
+  loading: false,
+  loaded: false,
+  error: null,
+}
+
+const listeners = new Set<() => void>()
+
+function setState(patch: Partial<ApplicationsState>) {
+  state = { ...state, ...patch }
+  listeners.forEach((l) => l())
+}
 
 export function defaultStageIndexForStatus(status: ApplicationStatus): number {
   switch (status) {
@@ -32,149 +52,144 @@ export function defaultStageIndexForStatus(status: ApplicationStatus): number {
   }
 }
 
-function enrichSeed(app: SeekerApplication): StoredApplication {
-  const stageIndex = defaultStageIndexForStatus(app.status)
-  const stageDates: Partial<Record<HiringStageId, string>> = {
-    applied: app.appliedAt,
-    ...(stageIndex >= 1 ? { screening: "Пройден" } : {}),
-    ...(stageIndex >= 2 ? { interview_1: "Назначено" } : {}),
-  }
+function normalizeApplication(a: StoredApplication): StoredApplication {
   return {
-    ...app,
-    stageIndex,
-    stageDates,
-    ...(app.id === "app-1" ? { nextEvent: "Первичное интервью · завтра, 14:00" } : {}),
+    ...a,
+    stageIndex:
+      typeof a.stageIndex === "number" ? a.stageIndex : defaultStageIndexForStatus(a.status),
+    stageDates: a.stageDates ?? { applied: a.appliedAt },
   }
 }
 
-function load(): StoredApplication[] {
+export async function refreshApplications(): Promise<StoredApplication[]> {
+  const user = getCurrentAuthUser()
+  if (!user || user.role !== "seeker") {
+    setState({ applications: [], loading: false, loaded: false, error: null })
+    return []
+  }
+
+  setState({ loading: true, error: null })
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY)
-    if (!raw) return initialSeekerApplications.map(enrichSeed)
-    const parsed = JSON.parse(raw) as unknown
-    if (!Array.isArray(parsed)) return initialSeekerApplications.map(enrichSeed)
-    return (parsed as StoredApplication[]).map((a) => ({
-      ...a,
-      stageIndex:
-        typeof a.stageIndex === "number" ? a.stageIndex : defaultStageIndexForStatus(a.status),
-      stageDates: a.stageDates ?? { applied: a.appliedAt },
-    }))
-  } catch {
-    return initialSeekerApplications.map(enrichSeed)
+    const res = await apiRequest<{ items: StoredApplication[]; total?: number }>(
+      "/api/me/applications",
+      { method: "GET", query: { limit: 100 } }
+    )
+    const items = Array.isArray(res?.items) ? res.items.map(normalizeApplication) : []
+    setState({ applications: items, loading: false, loaded: true, error: null })
+    return items
+  } catch (err) {
+    if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+      setState({ applications: [], loading: false, loaded: true, error: null })
+      return []
+    }
+    setState({
+      loading: false,
+      loaded: true,
+      error: getErrorMessage(err, "Не удалось загрузить отклики."),
+    })
+    return []
   }
 }
 
-let snapshot: StoredApplication[] = load()
-const listeners = new Set<() => void>()
-
-function commit(next: StoredApplication[]) {
-  snapshot = next
+export async function fetchApplicationById(id: string): Promise<StoredApplication | null> {
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
-  } catch {
-    // ignore storage errors
+    const res = await apiRequest<{ application: StoredApplication }>(
+      `/api/me/applications/${encodeURIComponent(id)}`,
+      { method: "GET" }
+    )
+    if (!res?.application) return null
+    const normalized = normalizeApplication(res.application)
+    const exists = state.applications.some((a) => a.id === normalized.id)
+    setState({
+      applications: exists
+        ? state.applications.map((a) => (a.id === normalized.id ? normalized : a))
+        : [normalized, ...state.applications],
+    })
+    return normalized
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 404) return null
+    throw err
   }
-  listeners.forEach((l) => l())
+}
+
+onAuthChange((user) => {
+  if (user?.role === "seeker") {
+    void refreshApplications()
+  } else {
+    setState({ applications: [], loading: false, loaded: false, error: null })
+  }
+})
+
+function ensureLoaded() {
+  const user = getCurrentAuthUser()
+  if (user?.role === "seeker" && !state.loaded && !state.loading) {
+    void refreshApplications()
+  }
 }
 
 function subscribe(listener: () => void) {
+  ensureLoaded()
   listeners.add(listener)
-  const onStorage = (e: StorageEvent) => {
-    if (e.key === STORAGE_KEY) {
-      snapshot = load()
-      listener()
-    }
-  }
-  window.addEventListener("storage", onStorage)
   return () => {
     listeners.delete(listener)
-    window.removeEventListener("storage", onStorage)
   }
 }
 
-const getSnapshot = () => snapshot
+const getSnapshot = () => state
 
-export function submitApplication(
+export async function submitApplication(
   job: Job,
   payload: {
+    resumeId?: string
     resumeTitle: string
     resumeDraft?: ResumeDraft
     coverLetter: string
     submittedAt: string
   }
-): StoredApplication {
-  const cleanCover = payload.coverLetter.trim() || undefined
-  const existing = snapshot.find((a) => a.jobId === job.id)
-
-  const entry: StoredApplication = {
-    id: existing?.id ?? `app-${Date.now().toString(36)}`,
-    jobId: job.id,
-    jobTitle: job.title,
-    companyName: job.companyName,
-    city: job.city,
-    salaryText: formatSalary(job.salaryFrom, job.salaryTo, job.currency),
-    resumeTitle: payload.resumeTitle,
-    resumeDraft: payload.resumeDraft,
-    appliedAt: `Сегодня, ${payload.submittedAt.toLowerCase()}`,
-    status: "sent",
-    stageIndex: 0,
-    stageDates: { applied: "Сегодня" },
-    coverLetter: cleanCover,
-  }
-
-  const next = existing
-    ? [entry, ...snapshot.filter((a) => a.jobId !== job.id)]
-    : [entry, ...snapshot]
-
-  commit(next)
+): Promise<StoredApplication> {
+  const res = await apiRequest<{ application: StoredApplication }>(
+    `/api/jobs/${encodeURIComponent(job.id)}/applications`,
+    {
+      method: "POST",
+      body: {
+        ...(payload.resumeId ? { resumeId: payload.resumeId } : {}),
+        ...(payload.coverLetter.trim() ? { coverLetter: payload.coverLetter.trim() } : {}),
+      },
+    }
+  )
+  const entry = normalizeApplication(res.application)
+  const next = [entry, ...state.applications.filter((a) => a.id !== entry.id && a.jobId !== job.id)]
+  setState({ applications: next, loaded: true })
   return entry
 }
 
-export function syncApplicationFromCandidate(
-  match: { applicationId?: string; jobId?: string },
-  patch: {
-    status?: ApplicationStatus
-    stageIndex?: number
-    stageDates?: Partial<Record<HiringStageId, string>>
-    nextEvent?: string
-  }
-) {
-  if (!match.applicationId) return
-  const matches = (a: StoredApplication) => a.id === match.applicationId
-
-  if (!snapshot.some(matches)) return
-
-  commit(
-    snapshot.map((a) => {
-      if (!matches(a)) return a
-      return {
-        ...a,
-        ...(patch.status !== undefined ? { status: patch.status } : {}),
-        ...(patch.stageIndex !== undefined ? { stageIndex: patch.stageIndex } : {}),
-        ...(patch.stageDates !== undefined ? { stageDates: patch.stageDates } : {}),
-        ...(patch.nextEvent !== undefined ? { nextEvent: patch.nextEvent } : {}),
-      }
-    })
-  )
+async function withdrawById(id: string): Promise<void> {
+  await apiRequest<void>(`/api/me/applications/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  })
+  setState({ applications: state.applications.filter((a) => a.id !== id) })
 }
 
-function withdrawById(id: string) {
-  commit(snapshot.filter((a) => a.id !== id))
-}
-
-function withdrawByJobId(jobId: string) {
-  commit(snapshot.filter((a) => a.jobId !== jobId))
+async function withdrawByJobId(jobId: string): Promise<void> {
+  const existing = state.applications.find((a) => a.jobId === jobId)
+  if (!existing) return
+  await withdrawById(existing.id)
 }
 
 export function useApplications() {
-  const applications = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
+  const s = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
   const getApplicationByJobId = (jobId: string) =>
-    applications.find((a) => a.jobId === jobId) ?? null
+    s.applications.find((a) => a.jobId === jobId) ?? null
   const getApplicationById = (id: string | undefined) =>
-    id ? (applications.find((a) => a.id === id) ?? null) : null
+    id ? (s.applications.find((a) => a.id === id) ?? null) : null
 
   return {
-    applications,
+    applications: s.applications,
+    loading: s.loading,
+    loaded: s.loaded,
+    error: s.error,
+    refreshApplications,
+    fetchApplicationById,
     getApplicationByJobId,
     getApplicationById,
     submitApplication,

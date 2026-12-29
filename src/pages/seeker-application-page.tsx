@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import {
   ArrowLeft,
   ArrowUpRight,
@@ -29,10 +29,10 @@ import {
 } from "@/features/applications/lib/applications-store"
 import { useCompaniesStore } from "@/features/companies/lib/companies-store"
 import { HiringRoadmapTrack } from "@/features/employer/components/hiring-roadmap-track"
-import { removeCandidateByApplication } from "@/features/employer/lib/candidates-store"
 import { useJobsStore } from "@/features/jobs/lib/jobs-store"
 import { ResumePreview } from "@/features/resumes/components/resume-preview"
 import { useResumesStore } from "@/features/resumes/lib/resumes-store"
+import { getErrorMessage } from "@/lib/api-client"
 import { cn } from "@/lib/utils"
 import { applicationStatusMeta, hiringStages, type HiringStageId } from "@/types/dashboard"
 
@@ -47,13 +47,40 @@ const seekerStageAdvice: Record<HiringStageId, string> = {
 export function SeekerApplicationPage() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
-  const { getApplicationById, withdrawById } = useApplications()
-  const { allRecords, findCompanyRecord } = useCompaniesStore()
+  const { getApplicationById, fetchApplicationById, withdrawById } = useApplications()
+  const { approvedCompanies, findCompanyRecord } = useCompaniesStore()
   const { findJobById } = useJobsStore()
   const { resumes } = useResumesStore()
   const [withdrawOpen, setWithdrawOpen] = useState(false)
+  const [loading, setLoading] = useState(() => !getApplicationById(id) && Boolean(id))
+  const [actionError, setActionError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!id) return
+    let active = true
+    void fetchApplicationById(id)
+      .catch((err) => {
+        if (active) setActionError(getErrorMessage(err, "Не удалось загрузить отклик."))
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [id, fetchApplicationById])
 
   const app = getApplicationById(id)
+
+  if (loading && !app) {
+    return (
+      <div className="mx-auto max-w-5xl px-4 py-16 sm:px-6">
+        <div className="surface p-8 text-center text-sm text-muted-foreground">
+          Загружаем отклик…
+        </div>
+      </div>
+    )
+  }
 
   if (!app) {
     return (
@@ -81,9 +108,9 @@ export function SeekerApplicationPage() {
   const job = findJobById(app.jobId)
   const company =
     findCompanyRecord(job?.companyId)?.company ??
-    allRecords.find(
-      (r) => r.company.name.trim().toLowerCase() === app.companyName.trim().toLowerCase()
-    )?.company
+    approvedCompanies.find(
+      (c) => c.name.trim().toLowerCase() === app.companyName.trim().toLowerCase()
+    )
 
   const isRejected = app.status === "rejected"
   const isAccepted = app.status === "accepted"
@@ -97,11 +124,16 @@ export function SeekerApplicationPage() {
     resumes.find((r) => r.title === app.resumeTitle)?.draft ??
     resumes[0]?.draft
 
-  const handleConfirmWithdraw = () => {
-    withdrawById(app.id)
-    removeCandidateByApplication({ applicationId: app.id, jobId: app.jobId })
-    setWithdrawOpen(false)
-    navigate("/dashboard")
+  const handleConfirmWithdraw = async () => {
+    setActionError(null)
+    try {
+      await withdrawById(app.id)
+      setWithdrawOpen(false)
+      navigate("/dashboard")
+    } catch (err) {
+      setActionError(getErrorMessage(err, "Не удалось отозвать отклик."))
+      setWithdrawOpen(false)
+    }
   }
 
   return (
@@ -133,6 +165,14 @@ export function SeekerApplicationPage() {
       </nav>
 
       {/* 1. Application Header */}
+      {actionError && (
+        <div
+          role="alert"
+          className="mb-5 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700"
+        >
+          {actionError}
+        </div>
+      )}
       <header className="surface p-6 sm:p-8">
         <div className="flex flex-wrap items-center gap-2">
           <Badge className={cn("rounded-lg border", meta.badgeClass)}>{meta.label}</Badge>

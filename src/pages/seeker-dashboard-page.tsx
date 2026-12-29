@@ -29,19 +29,18 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
-import { recommendedJobMatches } from "@/data/mock/dashboard"
 import {
   defaultStageIndexForStatus,
   useApplications,
 } from "@/features/applications/lib/applications-store"
 import { getFirstName, useAuth } from "@/features/auth/lib/auth-store"
 import { HiringRoadmapTrack } from "@/features/employer/components/hiring-roadmap-track"
-import { removeCandidateByApplication } from "@/features/employer/lib/candidates-store"
 import { useFavorites } from "@/features/favorites/lib/favorites-store"
 import { SelectDropdown } from "@/features/jobs/components/filter-fields"
 import { employmentOptions, formatOptions, labelOf } from "@/features/jobs/lib/filter-options"
 import { useJobsStore } from "@/features/jobs/lib/jobs-store"
 import { useResumesStore } from "@/features/resumes/lib/resumes-store"
+import { getErrorMessage } from "@/lib/api-client"
 import { formatSalary } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import {
@@ -64,15 +63,23 @@ export function SeekerDashboardPage() {
   const [params, setParams] = useSearchParams()
   const activeTab = parseTab(params.get("tab"))
 
-  const { applications, withdrawById } = useApplications()
+  const { applications, error: applicationsError, withdrawById } = useApplications()
   const [statusFilter, setStatusFilter] = useState<"all" | ApplicationStatus>("all")
   const [withdrawTarget, setWithdrawTarget] = useState<SeekerApplication | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
 
-  const { resumes, toggleResumeVisibility, duplicateResume, deleteResume } = useResumesStore()
+  const {
+    resumes,
+    error: resumesError,
+    toggleResumeVisibility,
+    duplicateResume,
+    deleteResume,
+  } = useResumesStore()
 
   const {
     favorites,
     collections,
+    error: favoritesError,
     getFavorite,
     saveFavorite,
     updateNote,
@@ -105,13 +112,25 @@ export function SeekerDashboardPage() {
   }, [allJobs, favorites, activeCollection])
 
   const recommended = useMemo(() => {
-    return recommendedJobMatches
-      .map((m) => {
-        const job = allJobs.find((j) => j.id === m.jobId)
-        return job ? { job, match: m.match } : null
+    const seekerSkills = new Set(
+      resumes.flatMap((r) => r.skills.map((s) => s.trim().toLowerCase())).filter(Boolean)
+    )
+    if (allJobs.length === 0) return []
+    return allJobs
+      .map((job) => {
+        if (seekerSkills.size === 0 || job.skills.length === 0) {
+          return { job, match: 70 }
+        }
+        const matched = job.skills.filter((js) => {
+          const t = js.trim().toLowerCase()
+          return Array.from(seekerSkills).some((s) => s.includes(t) || t.includes(s))
+        }).length
+        const match = Math.min(99, Math.max(40, Math.round((matched / job.skills.length) * 100)))
+        return { job, match }
       })
-      .filter((x): x is NonNullable<typeof x> => x !== null)
-  }, [allJobs])
+      .sort((a, b) => b.match - a.match)
+      .slice(0, 7)
+  }, [allJobs, resumes])
 
   const validFavoritesCount = useMemo(
     () => favorites.filter((f) => allJobs.some((j) => j.id === f.jobId)).length,
@@ -128,14 +147,15 @@ export function SeekerDashboardPage() {
   const noteJob = noteJobId ? allJobs.find((j) => j.id === noteJobId) : null
   const noteFavorite = noteJobId ? getFavorite(noteJobId) : null
 
-  const handleConfirmWithdraw = () => {
+  const handleConfirmWithdraw = async () => {
     if (!withdrawTarget) return
-    withdrawById(withdrawTarget.id)
-    removeCandidateByApplication({
-      applicationId: withdrawTarget.id,
-      jobId: withdrawTarget.jobId,
-    })
-    setWithdrawTarget(null)
+    setActionError(null)
+    try {
+      await withdrawById(withdrawTarget.id)
+      setWithdrawTarget(null)
+    } catch (err) {
+      setActionError(getErrorMessage(err, "Не удалось отозвать отклик."))
+    }
   }
 
   const handleOpenNote = (jobId: string) => {
@@ -143,38 +163,70 @@ export function SeekerDashboardPage() {
     setNoteDraft(getFavorite(jobId)?.note ?? "")
   }
 
-  const handleSaveNote = (e: React.FormEvent) => {
+  const handleSaveNote = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!noteJobId) return
-    updateNote(noteJobId, noteDraft)
-    setNoteJobId(null)
+    setActionError(null)
+    try {
+      await updateNote(noteJobId, noteDraft)
+      setNoteJobId(null)
+    } catch (err) {
+      setActionError(getErrorMessage(err, "Не удалось сохранить заметку."))
+    }
   }
 
-  const handleToggleResumeVisibility = (id: string) => {
-    toggleResumeVisibility(id)
+  const handleToggleResumeVisibility = async (id: string) => {
+    setActionError(null)
+    try {
+      await toggleResumeVisibility(id)
+    } catch (err) {
+      setActionError(getErrorMessage(err, "Не удалось изменить видимость резюме."))
+    }
   }
 
-  const handleDuplicateResume = (id: string) => {
-    duplicateResume(id)
+  const handleDuplicateResume = async (id: string) => {
+    setActionError(null)
+    try {
+      await duplicateResume(id)
+    } catch (err) {
+      setActionError(getErrorMessage(err, "Не удалось дублировать резюме."))
+    }
   }
 
-  const handleDeleteResume = (id: string) => {
-    deleteResume(id)
+  const handleDeleteResume = async (id: string) => {
+    setActionError(null)
+    try {
+      await deleteResume(id)
+    } catch (err) {
+      setActionError(getErrorMessage(err, "Не удалось удалить резюме."))
+    }
   }
 
-  const handleRemoveFavorite = (jobId: string) => {
-    removeFavorite(jobId)
+  const handleRemoveFavorite = async (jobId: string) => {
+    setActionError(null)
+    try {
+      await removeFavorite(jobId)
+    } catch (err) {
+      setActionError(getErrorMessage(err, "Не удалось удалить из избранного."))
+    }
   }
 
-  const handleAddCollection = (e: React.FormEvent) => {
+  const handleAddCollection = async (e: React.FormEvent) => {
     e.preventDefault()
     const trimmed = newCollectionName.trim()
     if (!trimmed) return
-    addCollection(trimmed)
-    setActiveCollection(trimmed)
-    setNewCollectionName("")
-    setAddingCollection(false)
+    setActionError(null)
+    try {
+      await addCollection(trimmed)
+      setActiveCollection(trimmed)
+      setNewCollectionName("")
+      setAddingCollection(false)
+    } catch (err) {
+      setActionError(getErrorMessage(err, "Не удалось создать подборку."))
+    }
   }
+
+  const topError = actionError || applicationsError || resumesError || favoritesError
 
   return (
     <div className="mx-auto max-w-5xl px-4 pt-8 pb-16 sm:px-6 sm:pt-12">
@@ -251,6 +303,15 @@ export function SeekerDashboardPage() {
       </div>
 
       {/* Active section content */}
+      {topError && (
+        <div
+          role="alert"
+          className="mt-5 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700"
+        >
+          {topError}
+        </div>
+      )}
+
       <div key={activeTab} className="state-morph mt-6">
         {/* 1. Applications */}
         {activeTab === "applications" && (

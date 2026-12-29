@@ -8,6 +8,7 @@ import { useAuth } from "@/features/auth/lib/auth-store"
 import { ResumePreview } from "@/features/resumes/components/resume-preview"
 import { ResumeStepFields } from "@/features/resumes/components/resume-step-fields"
 import { useResumesStore } from "@/features/resumes/lib/resumes-store"
+import { getErrorMessage } from "@/lib/api-client"
 import { cn } from "@/lib/utils"
 import { defaultResumeDraft, type ResumeDraft, type ResumeTemplate } from "@/types/resume"
 
@@ -104,19 +105,30 @@ export function ResumeBuilderPage() {
   )
   const [template, setTemplate] = useState<ResumeTemplate>(existingResume?.template ?? "modern")
   const [saved, setSaved] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState<string | null>(null)
 
   const handleChange = (next: ResumeDraft) => {
     setDraft(next)
     if (saved) setSaved(false)
+    if (saveError) setSaveError(null)
   }
 
-  const handleSave = () => {
-    const savedRecord = saveResume({ id: activeResumeId, draft, template })
-    if (savedRecord.id !== activeResumeId) {
-      setActiveResumeId(savedRecord.id)
-      setParams({ id: savedRecord.id }, { replace: true })
+  const handleSave = async () => {
+    setSaving(true)
+    setSaveError(null)
+    try {
+      const savedRecord = await saveResume({ id: activeResumeId, draft, template })
+      if (savedRecord.id !== activeResumeId) {
+        setActiveResumeId(savedRecord.id)
+        setParams({ id: savedRecord.id }, { replace: true })
+      }
+      setSaved(true)
+    } catch (err) {
+      setSaveError(getErrorMessage(err, "Не удалось сохранить резюме."))
+    } finally {
+      setSaving(false)
     }
-    setSaved(true)
   }
 
   const handlePrintPdf = () => {
@@ -169,8 +181,9 @@ export function ResumeBuilderPage() {
             type="button"
             variant="brand"
             size="lg"
+            disabled={saving}
             className="rounded-xl"
-            onClick={handleSave}
+            onClick={() => void handleSave()}
           >
             <span
               key={saved ? "saved" : "save"}
@@ -182,6 +195,15 @@ export function ResumeBuilderPage() {
           </Button>
         </div>
       </div>
+
+      {saveError && (
+        <div
+          role="alert"
+          className="no-print mt-5 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700"
+        >
+          {saveError}
+        </div>
+      )}
 
       {saved && (
         <div className="no-print mt-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/90 px-4 py-3 text-sm text-emerald-800">
@@ -281,8 +303,9 @@ export function ResumeBuilderPage() {
               type="button"
               variant="brand"
               size="lg"
+              disabled={saving}
               className="rounded-xl"
-              onClick={handleSave}
+              onClick={() => void handleSave()}
             >
               <Save className="size-4" />
               {saved ? "Сохранено" : "Сохранить резюме"}

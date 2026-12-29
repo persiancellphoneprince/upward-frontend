@@ -1,4 +1,6 @@
+import { useEffect, useState } from "react"
 import {
+  AlertCircle,
   ArrowLeft,
   ArrowUpRight,
   Briefcase,
@@ -23,15 +25,66 @@ import {
 } from "@/features/companies/lib/companies-store"
 import { JobCard } from "@/features/jobs/components/job-card"
 import { useJobsStore } from "@/features/jobs/lib/jobs-store"
+import { getErrorMessage } from "@/lib/api-client"
 import { cn } from "@/lib/utils"
 
 export function CompanyDetailPage() {
   const { id } = useParams<{ id: string }>()
   const { user } = useAuth()
   const { allJobs } = useJobsStore()
-  const { findCompanyRecord, approveCompany } = useCompaniesStore()
+  const { findCompanyRecord, fetchCompanyDetail, approveCompany } = useCompaniesStore()
+
+  const cachedRecord = findCompanyRecord(id, user)
+  const [loading, setLoading] = useState(!cachedRecord && Boolean(id) && id !== "my")
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!id || id === "my") return
+    let active = true
+    void fetchCompanyDetail(id)
+      .then(() => {
+        if (active) setError(null)
+      })
+      .catch((err) => {
+        if (active) setError(getErrorMessage(err, "Не удалось загрузить профиль компании."))
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [id, fetchCompanyDetail])
 
   const record = findCompanyRecord(id, user)
+
+  if (loading && !record) {
+    return (
+      <div className="mx-auto max-w-5xl px-4 py-16 sm:px-6">
+        <div className="surface p-8 text-center text-sm text-muted-foreground">
+          Загружаем профиль компании…
+        </div>
+      </div>
+    )
+  }
+
+  if (error && !record) {
+    return (
+      <div className="mx-auto max-w-4xl px-4 py-20 text-center sm:px-6">
+        <div className="surface mx-auto max-w-md p-8">
+          <AlertCircle className="mx-auto size-10 text-rose-500" />
+          <h1 className="mt-4 text-2xl font-bold tracking-tight">Ошибка загрузки</h1>
+          <p className="mt-2 text-sm text-muted-foreground">{error}</p>
+          <Link
+            to="/companies"
+            className={cn(buttonVariants({ variant: "brand", size: "lg" }), "mt-6 rounded-xl")}
+          >
+            Все компании
+          </Link>
+        </div>
+      </div>
+    )
+  }
 
   const isAdmin = user?.role === "admin"
   const isOwnCompany = Boolean(
@@ -130,7 +183,7 @@ export function CompanyDetailPage() {
                 variant="brand"
                 size="sm"
                 className="rounded-xl text-xs"
-                onClick={() => approveCompany(company.id)}
+                onClick={() => void approveCompany(company.id)}
               >
                 <CheckCircle2 className="size-3.5" />
                 Подтвердить компанию

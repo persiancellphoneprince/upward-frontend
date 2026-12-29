@@ -34,6 +34,7 @@ import { HiringRoadmapTrack } from "@/features/employer/components/hiring-roadma
 import { useCandidatesStore } from "@/features/employer/lib/candidates-store"
 import { SelectField } from "@/features/jobs/components/filter-fields"
 import { useJobsStore } from "@/features/jobs/lib/jobs-store"
+import { getErrorMessage } from "@/lib/api-client"
 import { cn } from "@/lib/utils"
 import {
   applicationStatusMeta,
@@ -44,33 +45,29 @@ import {
 export function EmployerDashboardPage() {
   const navigate = useNavigate()
   const { user } = useAuth()
-  const { getEmployerCompanyRecord } = useCompaniesStore()
+  const { getEmployerCompanyRecord, employerError } = useCompaniesStore()
   const {
     getVacanciesForEmployer,
     toggleEmployerVacancy,
     deleteJob,
-    findCustomJobRecord,
+    error: jobsError,
   } = useJobsStore()
-  const { candidates: allCandidates } = useCandidatesStore()
+  const { candidates: allCandidates, error: candidatesError } = useCandidatesStore()
   const [statusFilter, setStatusFilter] = useState<"all" | ApplicationStatus>("all")
   const [vacancyFilter, setVacancyFilter] = useState<string>("all")
   const [deleteTarget, setDeleteTarget] = useState<EmployerVacancy | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
 
   const employerCompanyRecord = getEmployerCompanyRecord(user)
   const employerCompanyName =
-    employerCompanyRecord?.company.name ?? user?.companyName?.trim() ?? "Skyline Tech"
-  const isSkyline = employerCompanyName.toLowerCase() === "skyline tech"
+    employerCompanyRecord?.company.name ?? user?.companyName?.trim() ?? ""
 
-  const vacancies = getVacanciesForEmployer(employerCompanyName)
+  const vacancies = getVacanciesForEmployer(
+    employerCompanyRecord?.company.id,
+    employerCompanyName
+  )
 
-  const normCompany = employerCompanyName.toLowerCase()
-  const candidates = allCandidates.filter((c) => {
-    const cName = c.companyName?.trim().toLowerCase()
-    if (isSkyline) {
-      return !cName || cName === "skyline tech" || c.companyId === "c1"
-    }
-    return cName === normCompany || c.companyId === "my"
-  })
+  const candidates = allCandidates
 
   const activeVacanciesCount = vacancies.filter((v) => v.active).length
   const totalViews = vacancies.reduce((acc, v) => acc + v.views, 0)
@@ -173,6 +170,14 @@ export function EmployerDashboardPage() {
       </div>
 
       {/* Moderation alerts for employer */}
+      {(actionError || employerError || jobsError || candidatesError) && (
+        <div
+          role="alert"
+          className="mt-6 rounded-2xl border border-rose-200 bg-rose-50 px-5 py-4 text-sm text-rose-700"
+        >
+          {actionError || employerError || jobsError || candidatesError}
+        </div>
+      )}
       {!employerCompanyRecord && (
         <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-sky-200 bg-sky-50/70 px-5 py-4 text-sm">
           <div>
@@ -409,7 +414,6 @@ export function EmployerDashboardPage() {
           {vacancies.length > 0 ? (
             <ul className="mt-6 grid gap-4 md:grid-cols-2">
               {vacancies.map((v) => {
-                const isCustom = Boolean(v.jobId && findCustomJobRecord(v.jobId))
                 const realAppsCount = candidates.filter(
                   (c) => (v.jobId && c.jobId === v.jobId) || c.vacancyTitle === v.title
                 ).length
@@ -457,7 +461,7 @@ export function EmployerDashboardPage() {
                         </span>
                       </div>
                       <div className="flex items-center gap-3">
-                        {isCustom && v.jobId && (
+                        {v.jobId && (
                           <>
                             <Link
                               to={`/employer/jobs/${v.jobId}/edit`}
@@ -478,7 +482,14 @@ export function EmployerDashboardPage() {
                         )}
                         <button
                           type="button"
-                          onClick={() => toggleEmployerVacancy(v.id)}
+                          onClick={async () => {
+                            setActionError(null)
+                            try {
+                              await toggleEmployerVacancy(v.id, !v.active)
+                            } catch (err) {
+                              setActionError(getErrorMessage(err, "Не удалось обновить статус вакансии."))
+                            }
+                          }}
                           className="inline-flex items-center gap-1 text-brand-strong hover:underline"
                         >
                           <span
@@ -540,8 +551,15 @@ export function EmployerDashboardPage() {
               type="button"
               size="lg"
               className="rounded-xl bg-rose-600 text-white hover:bg-rose-700"
-              onClick={() => {
-                if (deleteTarget?.jobId) deleteJob(deleteTarget.jobId)
+              onClick={async () => {
+                if (deleteTarget?.jobId) {
+                  setActionError(null)
+                  try {
+                    await deleteJob(deleteTarget.jobId)
+                  } catch (err) {
+                    setActionError(getErrorMessage(err, "Не удалось удалить вакансию."))
+                  }
+                }
                 setDeleteTarget(null)
               }}
             >

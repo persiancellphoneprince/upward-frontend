@@ -27,8 +27,10 @@ import {
   coverPresets,
   useCompaniesStore,
   type CompanyBuilderInput,
+  type CompanyRecord,
 } from "@/features/companies/lib/companies-store"
 import { locationOptions } from "@/features/jobs/lib/filter-options"
+import { getErrorMessage } from "@/lib/api-client"
 import { cn } from "@/lib/utils"
 
 const suggestedStack = [
@@ -112,6 +114,97 @@ const exampleCompanyDraft: Omit<DraftState, "contactName" | "contactEmail"> = {
   bin: "210840031729",
 }
 
+function recordToDraft(existing: CompanyRecord): DraftState {
+  return {
+    name: existing.company.name,
+    industry: existing.company.industry,
+    city: existing.company.city,
+    hue: existing.company.hue,
+    logoUrl: existing.company.logo ?? "",
+    coverImage: existing.profile.coverImage || coverPresets[0].url,
+    tagline: existing.profile.tagline,
+    founded: String(existing.profile.founded),
+    employeesShort: existing.profile.employeesShort,
+    website: existing.profile.website,
+    aboutText: existing.profile.about.join("\n\n"),
+    stack: existing.profile.stack,
+    history:
+      existing.profile.history.length > 0
+        ? existing.profile.history
+        : [{ year: "2023", title: "", text: "" }],
+    benefits: existing.profile.benefits.length > 0 ? existing.profile.benefits : ["", "", ""],
+    values: existing.profile.values.length > 0 ? existing.profile.values : ["", "", ""],
+    bin: existing.verification.bin,
+    contactName: existing.verification.contactName,
+    contactEmail: existing.verification.contactEmail,
+  }
+}
+
+function loadLocalDraft(key: string): DraftState | null {
+  try {
+    const raw = window.localStorage.getItem(key)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as Partial<DraftState>
+    if (!parsed || typeof parsed !== "object") return null
+    return {
+      name: parsed.name ?? "",
+      industry: parsed.industry ?? "Разработка ПО",
+      city: parsed.city ?? "Алматы",
+      hue: typeof parsed.hue === "number" ? parsed.hue : 215,
+      logoUrl: parsed.logoUrl ?? "",
+      coverImage: parsed.coverImage || coverPresets[0].url,
+      tagline: parsed.tagline ?? "",
+      founded: parsed.founded ?? "2023",
+      employeesShort: parsed.employeesShort ?? "25+",
+      website: parsed.website ?? "",
+      aboutText: parsed.aboutText ?? "",
+      stack: Array.isArray(parsed.stack) ? parsed.stack : ["React", "TypeScript"],
+      history:
+        Array.isArray(parsed.history) && parsed.history.length > 0
+          ? parsed.history
+          : [{ year: "2023", title: "", text: "" }],
+      benefits:
+        Array.isArray(parsed.benefits) && parsed.benefits.length > 0
+          ? parsed.benefits
+          : ["", "", ""],
+      values:
+        Array.isArray(parsed.values) && parsed.values.length > 0
+          ? parsed.values
+          : ["", "", ""],
+      bin: parsed.bin ?? "",
+      contactName: parsed.contactName ?? "",
+      contactEmail: parsed.contactEmail ?? "",
+    }
+  } catch {
+    return null
+  }
+}
+
+function saveLocalDraft(key: string, next: DraftState) {
+  try {
+    window.localStorage.setItem(key, JSON.stringify(next))
+  } catch {
+    try {
+      const fallback: DraftState = {
+        ...next,
+        logoUrl: next.logoUrl.startsWith("data:") ? "" : next.logoUrl,
+        coverImage: next.coverImage.startsWith("data:") ? coverPresets[0].url : next.coverImage,
+      }
+      window.localStorage.setItem(key, JSON.stringify(fallback))
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+}
+
+function clearLocalDraft(key: string) {
+  try {
+    window.localStorage.removeItem(key)
+  } catch {
+    // Ignore
+  }
+}
+
 export function CompanyBuilderPage() {
   const navigate = useNavigate()
   const { user } = useAuth()
@@ -120,65 +213,52 @@ export function CompanyBuilderPage() {
 
   const logoInputRef = useRef<HTMLInputElement | null>(null)
   const coverInputRef = useRef<HTMLInputElement | null>(null)
+  const storageKey = `upward.company-builder-draft.${user?.id ?? "guest"}`
 
-  const [draft, setDraft] = useState<DraftState>(() => {
-    if (existing) {
-      return {
-        name: existing.company.name,
-        industry: existing.company.industry,
-        city: existing.company.city,
-        hue: existing.company.hue,
-        logoUrl: existing.company.logo ?? "",
-        coverImage: existing.profile.coverImage,
-        tagline: existing.profile.tagline,
-        founded: String(existing.profile.founded),
-        employeesShort: existing.profile.employeesShort,
-        website: existing.profile.website,
-        aboutText: existing.profile.about.join("\n\n"),
-        stack: existing.profile.stack,
-        history:
-          existing.profile.history.length > 0
-            ? existing.profile.history
-            : [{ year: "2023", title: "", text: "" }],
-        benefits: existing.profile.benefits.length > 0 ? existing.profile.benefits : ["", "", ""],
-        values: existing.profile.values.length > 0 ? existing.profile.values : ["", "", ""],
-        bin: existing.verification.bin,
-        contactName: existing.verification.contactName,
-        contactEmail: existing.verification.contactEmail,
-      }
-    }
+  const [draftOverride, setDraftOverride] = useState<DraftState | null>(() =>
+    loadLocalDraft(storageKey)
+  )
 
-    return {
-      name: user?.companyName ?? "",
-      industry: user?.specialty ?? "Разработка ПО",
-      city: "Алматы",
-      hue: 215,
-      logoUrl: "",
-      coverImage: coverPresets[0].url,
-      tagline: "",
-      founded: "2023",
-      employeesShort: "25+",
-      website: "",
-      aboutText: "",
-      stack: ["React", "TypeScript"],
-      history: [
-        { year: "2023", title: "", text: "" },
-        { year: "2026", title: "", text: "" },
-      ],
-      benefits: ["", "", ""],
-      values: ["", "", ""],
-      bin: "",
-      contactName: user?.fullName ?? "",
-      contactEmail: user?.email ?? "",
-    }
-  })
+  const draft: DraftState =
+    draftOverride ??
+    (existing
+      ? recordToDraft(existing)
+      : {
+          name: user?.companyName ?? "",
+          industry: user?.specialty ?? "Разработка ПО",
+          city: "Алматы",
+          hue: 215,
+          logoUrl: "",
+          coverImage: coverPresets[0].url,
+          tagline: "",
+          founded: "2023",
+          employeesShort: "25+",
+          website: "",
+          aboutText: "",
+          stack: ["React", "TypeScript"],
+          history: [
+            { year: "2023", title: "", text: "" },
+            { year: "2026", title: "", text: "" },
+          ],
+          benefits: ["", "", ""],
+          values: ["", "", ""],
+          bin: "",
+          contactName: user?.fullName ?? "",
+          contactEmail: user?.email ?? "",
+        })
 
   const [techInput, setTechInput] = useState("")
   const [error, setError] = useState<string | null>(null)
   const [savedNotice, setSavedNotice] = useState<string | null>(null)
 
+  const updateDraft = (updater: (prev: DraftState) => DraftState) => {
+    const next = updater(draft)
+    setDraftOverride(next)
+    saveLocalDraft(storageKey, next)
+  }
+
   const patch = <K extends keyof DraftState>(key: K, value: DraftState[K]) => {
-    setDraft((prev) => ({ ...prev, [key]: value }))
+    updateDraft((prev) => ({ ...prev, [key]: value }))
     if (error) setError(null)
     if (savedNotice) setSavedNotice(null)
   }
@@ -226,8 +306,8 @@ export function CompanyBuilderPage() {
       city: draft.city,
       shortDescription: draft.tagline,
       hue: draft.hue,
-      logoUrl: draft.logoUrl || undefined,
-      coverImage: draft.coverImage,
+      logoUrl: draft.logoUrl.trim() || "",
+      coverImage: draft.coverImage.trim() || coverPresets[0].url,
       tagline: draft.tagline,
       founded: Number(draft.founded) || 2023,
       employeesShort: draft.employeesShort,
@@ -243,18 +323,26 @@ export function CompanyBuilderPage() {
     }
   }
 
-  const handleSaveDraft = () => {
+  const handleSaveDraft = async () => {
     if (!user) return
     if (!draft.name.trim()) {
       setError("Укажите название компании в шапке профиля.")
       window.scrollTo({ top: 0, behavior: "smooth" })
       return
     }
-    upsertEmployerCompany(user, buildPayload(), "draft")
-    setSavedNotice("Черновик профиля сохранён.")
+    setError(null)
+    try {
+      await upsertEmployerCompany(user, buildPayload(), "draft")
+      clearLocalDraft(storageKey)
+      setDraftOverride(null)
+      setSavedNotice("Черновик профиля сохранён.")
+    } catch (err) {
+      setError(getErrorMessage(err, "Не удалось сохранить черновик."))
+      window.scrollTo({ top: 0, behavior: "smooth" })
+    }
   }
 
-  const handleSubmitModeration = (e: React.FormEvent) => {
+  const handleSubmitModeration = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!user) return
 
@@ -274,8 +362,16 @@ export function CompanyBuilderPage() {
       return
     }
 
-    const saved = upsertEmployerCompany(user, buildPayload(), "submit")
-    navigate(`/companies/${saved.company.id}`)
+    setError(null)
+    try {
+      const saved = await upsertEmployerCompany(user, buildPayload(), "submit")
+      clearLocalDraft(storageKey)
+      setDraftOverride(null)
+      navigate(`/companies/${saved.company.id}`)
+    } catch (err) {
+      setError(getErrorMessage(err, "Не удалось отправить профиль на модерацию."))
+      window.scrollTo({ top: 0, behavior: "smooth" })
+    }
   }
 
   const previewCompany = {
@@ -315,7 +411,7 @@ export function CompanyBuilderPage() {
               size="sm"
               className="rounded-xl border-slate-200 bg-white text-xs"
               onClick={() => {
-                setDraft((prev) => ({
+                updateDraft((prev) => ({
                   ...prev,
                   ...exampleCompanyDraft,
                 }))

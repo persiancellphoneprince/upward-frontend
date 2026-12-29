@@ -25,7 +25,7 @@ interface FormValues {
   agree: boolean
 }
 
-type FormErrors = Partial<Record<keyof FormValues, string>>
+type FormErrors = Partial<Record<keyof FormValues | "form", string>>
 
 const initialValues: FormValues = {
   fullName: "",
@@ -50,7 +50,7 @@ export function RegisterForm({ role, onBack }: RegisterFormProps) {
     if (errors[key]) setErrors((prev) => ({ ...prev, [key]: undefined }))
   }
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     const nextErrors: FormErrors = {}
 
@@ -84,23 +84,28 @@ export function RegisterForm({ role, onBack }: RegisterFormProps) {
 
     setErrors({})
     setSubmitting(true)
-    window.setTimeout(() => {
-      const result = register({
-        role,
-        fullName: values.fullName,
-        companyName: isEmployer ? values.companyName : undefined,
-        specialty: values.specialty,
-        email: values.email,
-        password: values.password,
-      })
-      setSubmitting(false)
+    const result = await register({
+      role,
+      fullName: values.fullName,
+      companyName: isEmployer ? values.companyName : undefined,
+      specialty: values.specialty,
+      email: values.email,
+      password: values.password,
+      agree: values.agree,
+    })
+    setSubmitting(false)
 
-      if (!result.ok) {
-        setErrors({ [result.field ?? "email"]: result.error })
-        return
+    if (!result.ok) {
+      if (result.fields && Object.keys(result.fields).length > 0) {
+        setErrors({ ...result.fields })
+      } else if (result.field) {
+        setErrors({ [result.field]: result.error })
+      } else {
+        setErrors({ form: result.error })
       }
-      setCreated(true)
-    }, 350)
+      return
+    }
+    setCreated(true)
   }
 
   if (created) {
@@ -116,8 +121,8 @@ export function RegisterForm({ role, onBack }: RegisterFormProps) {
           <h2 className="mt-3 text-2xl font-bold tracking-tight">Аккаунт создан</h2>
           <p className="mt-2 text-sm text-muted-foreground">
             {isEmployer
-              ? `Профиль компании «${values.companyName.trim()}» (${values.email.trim()}) создан локально для демонстрации.`
-              : `Профиль «${values.fullName.trim()}» (${values.email.trim()}) создан локально для демонстрации.`}
+              ? `Профиль компании «${values.companyName.trim()}» (${values.email.trim()}) успешно создан.`
+              : `Профиль «${values.fullName.trim()}» (${values.email.trim()}) успешно создан.`}
           </p>
         </div>
 
@@ -272,6 +277,15 @@ export function RegisterForm({ role, onBack }: RegisterFormProps) {
           )}
         </div>
       </div>
+
+      {errors.form && (
+        <div
+          role="alert"
+          className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700"
+        >
+          {errors.form}
+        </div>
+      )}
 
       <Button
         type="submit"

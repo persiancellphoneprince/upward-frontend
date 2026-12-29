@@ -11,11 +11,51 @@ import { useJobsStore } from "@/features/jobs/lib/jobs-store"
 import { cn } from "@/lib/utils"
 
 export function CompaniesSection() {
-  const { approvedCompanies, findCompanyRecord } = useCompaniesStore()
+  const { approvedCompanies, findCompanyRecord, loading, error } = useCompaniesStore()
   const { allJobs } = useJobsStore()
   const featured = approvedCompanies.slice(0, 6)
-  const [activeId, setActiveId] = useState(featured[0]?.id ?? "c1")
+  const [activeId, setActiveId] = useState(featured[0]?.id ?? "")
   const active = featured.find((c) => c.id === activeId) ?? featured[0]
+
+  if (error) {
+    return (
+      <section className="mx-auto max-w-6xl px-4 pt-20 sm:px-6">
+        <Reveal>
+          <SectionHeading
+            title="Популярные компании"
+            description="Работодатели, которые активно нанимают."
+            href="/companies"
+            hrefLabel="Все компании"
+          />
+        </Reveal>
+        <div
+          role="alert"
+          className="rounded-2xl border border-rose-200 bg-rose-50/70 px-5 py-6 text-center text-sm text-rose-700"
+        >
+          {error}
+        </div>
+      </section>
+    )
+  }
+
+  if (loading && !active) {
+    return (
+      <section className="mx-auto max-w-6xl px-4 pt-20 sm:px-6">
+        <Reveal>
+          <SectionHeading
+            title="Популярные компании"
+            description="Работодатели, которые активно нанимают."
+            href="/companies"
+            hrefLabel="Все компании"
+          />
+        </Reveal>
+        <div className="surface p-8 text-center text-sm text-muted-foreground">
+          Загружаем компании…
+        </div>
+      </section>
+    )
+  }
+
   if (!active) return null
 
   const activeJobsCount = allJobs.filter(

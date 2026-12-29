@@ -13,11 +13,13 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { useResumesStore } from "@/features/resumes/lib/resumes-store"
+import { getErrorMessage } from "@/lib/api-client"
 import { cn } from "@/lib/utils"
 import type { Job } from "@/types/job"
 import type { ResumeDraft } from "@/types/resume"
 
 export interface SubmittedApplication {
+  resumeId?: string
   resumeTitle: string
   resumeDraft?: ResumeDraft
   coverLetter: string
@@ -29,8 +31,8 @@ interface ApplyDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   application: SubmittedApplication | null
-  onSubmit: (app: SubmittedApplication) => void
-  onWithdraw: () => void
+  onSubmit: (app: SubmittedApplication) => Promise<void> | void
+  onWithdraw: () => Promise<void> | void
 }
 
 const MAX_COVER_LEN = 600
@@ -53,7 +55,7 @@ export function ApplyDialog({
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState("")
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!selectedResumeId && !allowsNoResume) {
       setError("Выберите резюме для отправки отклика.")
@@ -62,16 +64,20 @@ export function ApplyDialog({
     setError("")
     setSubmitting(true)
 
-    window.setTimeout(() => {
+    try {
       const chosen = availableResumes.find((r) => r.id === selectedResumeId)
-      onSubmit({
+      await onSubmit({
+        resumeId: chosen?.id,
         resumeTitle: chosen ? chosen.title : "Без резюме",
         resumeDraft: chosen?.draft,
         coverLetter: coverLetter.trim(),
         submittedAt: "Только что",
       })
+    } catch (err) {
+      setError(getErrorMessage(err, "Не удалось отправить отклик."))
+    } finally {
       setSubmitting(false)
-    }, 350)
+    }
   }
 
   return (
@@ -86,7 +92,7 @@ export function ApplyDialog({
               <DialogHeader className="mt-4 items-center pr-0 text-center">
                 <DialogTitle>Отклик отправлен</DialogTitle>
                 <DialogDescription>
-                  Ваш отклик на вакансию «{job.title}» в {job.companyName} сохранён в демо-режиме.
+                  Ваш отклик на вакансию «{job.title}» в {job.companyName} успешно отправлен.
                 </DialogDescription>
               </DialogHeader>
             </div>

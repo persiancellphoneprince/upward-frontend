@@ -2,7 +2,6 @@ import { Link } from "react-router"
 
 import { Reveal } from "@/components/shared/reveal"
 import { SectionHeading } from "@/components/shared/section-heading"
-import { categories } from "@/data/mock/categories"
 import { useJobsStore } from "@/features/jobs/lib/jobs-store"
 import { CategoryIcon } from "./category-icon"
 
@@ -17,11 +16,10 @@ const categoryHints: Record<string, string> = {
   education: "Методика, Наставничество, EdTech",
 }
 
-// Even count (8 categories = 4 balanced rows of 2)
-const featuredCategories = categories.slice(0, 8)
-
 export function CategoriesSection() {
-  const { allJobs } = useJobsStore()
+  const { allJobs, categories } = useJobsStore()
+  const featuredCategories = categories.slice(0, 8)
+  if (featuredCategories.length === 0) return null
 
   return (
     <section className="mx-auto max-w-6xl px-4 pt-20 sm:px-6">

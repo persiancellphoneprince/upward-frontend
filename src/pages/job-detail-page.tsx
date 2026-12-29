@@ -1,15 +1,11 @@
-import { useState } from "react"
-import { ArrowLeft, Check, FileSearch } from "lucide-react"
+import { useEffect, useState } from "react"
+import { AlertCircle, ArrowLeft, Check, FileSearch } from "lucide-react"
 import { Link, useNavigate, useParams } from "react-router"
 
 import { Button, buttonVariants } from "@/components/ui/button"
 import { useApplications } from "@/features/applications/lib/applications-store"
 import { useAuth } from "@/features/auth/lib/auth-store"
 import { useCompaniesStore } from "@/features/companies/lib/companies-store"
-import {
-  removeCandidateByApplication,
-  upsertCandidateFromApplication,
-} from "@/features/employer/lib/candidates-store"
 import { useFavorites } from "@/features/favorites/lib/favorites-store"
 import { ApplyDialog, type SubmittedApplication } from "@/features/jobs/components/apply-dialog"
 import { EmployerCard } from "@/features/jobs/components/employer-card"
@@ -18,16 +14,84 @@ import { JobDetailSections, JobOverviewCard } from "@/features/jobs/components/j
 import { JobLocationMap } from "@/features/jobs/components/job-location-map"
 import { SimilarJobs } from "@/features/jobs/components/similar-jobs"
 import { useJobsStore } from "@/features/jobs/lib/jobs-store"
+import { ApiError, getErrorMessage } from "@/lib/api-client"
 import { formatSalary } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import type { Company, Job } from "@/types/job"
 
 export function JobDetailPage() {
   const { id } = useParams<{ id: string }>()
-  const { findJobById } = useJobsStore()
+  const { findJobById, fetchJobDetail, recordJobView } = useJobsStore()
+  const cachedJob = findJobById(id)
+
+  const [loading, setLoading] = useState(!cachedJob && Boolean(id))
+  const [error, setError] = useState<string | null>(null)
+  const [notFound, setNotFound] = useState(false)
+
+  useEffect(() => {
+    if (!id) return
+    let active = true
+
+    void fetchJobDetail(id)
+      .then((bundle) => {
+        if (!active) return
+        setError(null)
+        if (!bundle) {
+          setNotFound(true)
+        } else {
+          setNotFound(false)
+          recordJobView(id)
+        }
+      })
+      .catch((err) => {
+        if (!active) return
+        if (err instanceof ApiError && err.status === 404) {
+          setNotFound(true)
+        } else {
+          setError(getErrorMessage(err, "Не удалось загрузить вакансию."))
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+
+    return () => {
+      active = false
+    }
+  }, [id, fetchJobDetail, recordJobView])
+
   const job = findJobById(id)
 
-  if (!job) {
+  if (loading && !job) {
+    return (
+      <div className="mx-auto max-w-6xl px-4 py-16 sm:px-6">
+        <div className="surface p-8 text-center text-sm text-muted-foreground">
+          Загружаем вакансию…
+        </div>
+      </div>
+    )
+  }
+
+  if (error && !job) {
+    return (
+      <div className="mx-auto max-w-2xl px-4 py-20 sm:px-6 sm:py-28">
+        <div className="surface flex flex-col items-center rounded-2xl px-6 py-14 text-center sm:px-10">
+          <AlertCircle className="size-10 text-rose-500" />
+          <h1 className="mt-4 text-2xl font-bold tracking-tight">Не удалось загрузить вакансию</h1>
+          <p className="mt-2 max-w-md text-sm text-muted-foreground">{error}</p>
+          <Link
+            to="/jobs"
+            className={cn(buttonVariants({ variant: "brand", size: "lg" }), "mt-6 rounded-xl")}
+          >
+            <ArrowLeft className="size-4" />
+            Все вакансии
+          </Link>
+        </div>
+      </div>
+    )
+  }
+
+  if (!job || notFound) {
     return (
       <div className="mx-auto max-w-2xl px-4 py-20 sm:px-6 sm:py-28">
         <div className="surface flex flex-col items-center rounded-2xl px-6 py-14 text-center sm:px-10">
@@ -69,20 +133,27 @@ function JobDetailContent({ job }: { job: Job }) {
   const { user } = useAuth()
   const { collections, getFavorite, saveFavorite, removeFavorite } = useFavorites()
   const { getApplicationByJobId, submitApplication, withdrawByJobId } = useApplications()
-  const { getJobDetails, isJobActive, findCustomJobRecord, allJobs } = useJobsStore()
-  const { findCompanyRecord } = useCompaniesStore()
+  const { getJobDetails, isJobActive, allJobs } = useJobsStore()
+  const { findCompanyRecord, approvedCompanies, getEmployerCompanyRecord } = useCompaniesStore()
 
   const isEmployerViewer = user?.role === "employer"
   const isAdminViewer = user?.role === "admin"
   const isNonSeekerViewer = isEmployerViewer || isAdminViewer
   const paused = !isJobActive(job.id)
-  const canEdit = Boolean(isEmployerViewer && findCustomJobRecord(job.id))
+  const employerRecord = getEmployerCompanyRecord(user)
+  const canEdit = Boolean(
+    isEmployerViewer &&
+      employerRecord &&
+      (job.companyId === employerRecord.company.id ||
+        job.companyName.trim().toLowerCase() === employerRecord.company.name.trim().toLowerCase())
+  )
 
   const existingFavorite = getFavorite(job.id)
   const saved = Boolean(existingFavorite)
   const storedApp = getApplicationByJobId(job.id)
   const application: SubmittedApplication | null = storedApp
     ? {
+        resumeId: storedApp.resumeId,
         resumeTitle: storedApp.resumeTitle,
         coverLetter: storedApp.coverLetter ?? "",
         submittedAt: storedApp.appliedAt,
@@ -91,6 +162,7 @@ function JobDetailContent({ job }: { job: Job }) {
 
   const [applyOpen, setApplyOpen] = useState(false)
   const [copied, setCopied] = useState(false)
+  const [actionError, setActionError] = useState<string | null>(null)
 
   const details = getJobDetails(job)
   const companyJobsCount = allJobs.filter(
@@ -98,7 +170,9 @@ function JobDetailContent({ job }: { job: Job }) {
       j.companyId === job.companyId ||
       j.companyName.trim().toLowerCase() === job.companyName.trim().toLowerCase()
   ).length
-  const matchedCompany = findCompanyRecord(job.companyId)?.company
+  const matchedCompany =
+    findCompanyRecord(job.companyId)?.company ??
+    approvedCompanies.find((c) => c.id === job.companyId)
   const company: Company = matchedCompany
     ? { ...matchedCompany, openJobs: companyJobsCount || matchedCompany.openJobs }
     : {
@@ -118,19 +192,25 @@ function JobDetailContent({ job }: { job: Job }) {
       return
     }
     if (isNonSeekerViewer || paused) return
+    setActionError(null)
     setApplyOpen(true)
   }
 
-  const handleToggleFavorite = () => {
+  const handleToggleFavorite = async () => {
     if (!user) {
       navigate(`/login?next=${encodeURIComponent(`/jobs/${job.id}`)}`)
       return
     }
     if (isNonSeekerViewer) return
-    if (saved) {
-      removeFavorite(job.id)
-    } else {
-      saveFavorite(job.id, collections[0] ?? "Приоритетные", "")
+    setActionError(null)
+    try {
+      if (saved) {
+        await removeFavorite(job.id)
+      } else {
+        await saveFavorite(job.id, collections[0] ?? "Приоритетные", "")
+      }
+    } catch (err) {
+      setActionError(getErrorMessage(err, "Не удалось обновить избранное."))
     }
   }
 
@@ -143,24 +223,17 @@ function JobDetailContent({ job }: { job: Job }) {
     window.setTimeout(() => setCopied(false), 2000)
   }
 
-  const handleSubmitApplication = (app: SubmittedApplication) => {
-    const savedApp = submitApplication(job, app)
-    if (user) {
-      upsertCandidateFromApplication({
-        applicationId: savedApp.id,
-        job,
-        user,
-        resumeTitle: app.resumeTitle,
-        resumeDraft: app.resumeDraft,
-        coverLetter: app.coverLetter,
-      })
-    }
+  const handleSubmitApplication = async (app: SubmittedApplication) => {
+    await submitApplication(job, app)
   }
 
-  const handleWithdrawApplication = () => {
-    const appId = storedApp?.id
-    withdrawByJobId(job.id)
-    removeCandidateByApplication({ applicationId: appId, jobId: job.id })
+  const handleWithdrawApplication = async () => {
+    setActionError(null)
+    try {
+      await withdrawByJobId(job.id)
+    } catch (err) {
+      setActionError(getErrorMessage(err, "Не удалось отозвать отклик."))
+    }
   }
 
   const applied = Boolean(application)
@@ -193,6 +266,15 @@ function JobDetailContent({ job }: { job: Job }) {
         </Link>
       </nav>
 
+      {actionError && (
+        <div
+          role="alert"
+          className="mb-5 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700"
+        >
+          {actionError}
+        </div>
+      )}
+
       {/* 1. Full-width main job header (with actions inside) */}
       <JobDetailHeader
         job={job}
@@ -204,7 +286,7 @@ function JobDetailContent({ job }: { job: Job }) {
         isAdminViewer={isAdminViewer}
         canEdit={canEdit}
         onApply={handleOpenApply}
-        onToggleSave={handleToggleFavorite}
+        onToggleSave={() => void handleToggleFavorite()}
         onShare={handleShare}
       />
 

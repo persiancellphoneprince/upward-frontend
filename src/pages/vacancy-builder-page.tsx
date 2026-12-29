@@ -24,7 +24,7 @@ import { CompanyLogo } from "@/components/shared/company-logo"
 import { Badge } from "@/components/ui/badge"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { categories } from "@/data/mock/categories"
+import { categories as fallbackCategories } from "@/data/mock/categories"
 import { getOfficeLocation, type OfficeLocation } from "@/data/mock/office-locations"
 import { useAuth } from "@/features/auth/lib/auth-store"
 import {
@@ -43,6 +43,7 @@ import {
   scheduleOptions,
 } from "@/features/jobs/lib/filter-options"
 import { useJobsStore } from "@/features/jobs/lib/jobs-store"
+import { getErrorMessage } from "@/lib/api-client"
 import { currencyOptions } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import type {
@@ -189,10 +190,12 @@ export function VacancyBuilderPage() {
   const { id: editId } = useParams<{ id: string }>()
   const navigate = useNavigate()
   const { user } = useAuth()
-  const { createJob, updateJob, findCustomJobRecord } = useJobsStore()
+  const { createJob, updateJob, findJobDetailBundle, fetchJobDetail, categories: apiCategories } =
+    useJobsStore()
+  const availableCategories = apiCategories.length > 0 ? apiCategories : fallbackCategories
   const { getEmployerCompanyRecord, approvedCompanies } = useCompaniesStore()
-  const existingRecord = findCustomJobRecord(editId)
-  const isEditing = Boolean(existingRecord)
+  const existingRecord = findJobDetailBundle(editId)
+  const isEditing = Boolean(editId)
 
   const [draft, setDraft] = useState<VacancyDraft>(() => {
     if (!existingRecord) return emptyDraft
@@ -223,6 +226,39 @@ export function VacancyBuilderPage() {
       skills: job.skills,
     }
   })
+
+  useEffect(() => {
+    if (!editId || existingRecord) return
+    void fetchJobDetail(editId).then((bundle) => {
+      if (!bundle) return
+      const { job, details, office } = bundle
+      setDraft({
+        title: job.title,
+        categoryId: job.categoryId,
+        city: job.city,
+        officeAddress: office?.address ?? "",
+        officeBuilding: office?.building ?? "",
+        officeTransit: office?.transit ?? "",
+        officeLat: office?.lat,
+        officeLon: office?.lon,
+        salaryFrom: job.salaryFrom ? String(job.salaryFrom) : "",
+        salaryTo: job.salaryTo ? String(job.salaryTo) : "",
+        currency: job.currency ?? "KZT",
+        format: job.format,
+        employment: job.employment,
+        schedule: job.schedule,
+        experience: job.experience,
+        level: job.level,
+        extras: job.extras,
+        summary: details.summary,
+        descriptionText: details.description.join("\n\n"),
+        responsibilities: details.responsibilities.length ? details.responsibilities : [""],
+        requirements: details.requirements.length ? details.requirements : [""],
+        benefits: details.benefits.length ? details.benefits : [""],
+        skills: job.skills,
+      })
+    })
+  }, [editId, existingRecord, fetchJobDetail])
   const [skillInput, setSkillInput] = useState("")
   const [error, setError] = useState<string | null>(null)
   const [geoStatus, setGeoStatus] = useState<"idle" | "loading" | "found" | "not-found">("idle")
@@ -419,7 +455,7 @@ export function VacancyBuilderPage() {
     skills: draft.skills,
   }
 
-  const handlePublish = (e: React.FormEvent) => {
+  const handlePublish = async (e: React.FormEvent) => {
     e.preventDefault()
 
     const title = draft.title.trim()
@@ -489,12 +525,17 @@ export function VacancyBuilderPage() {
           : undefined,
     }
 
-    const result =
-      isEditing && existingRecord
-        ? updateJob(existingRecord.job.id, payload) ?? createJob(payload)
-        : createJob(payload)
+    try {
+      const result =
+        isEditing && editId
+          ? await updateJob(editId, payload)
+          : await createJob(payload)
 
-    navigate(`/jobs/${result.id}`)
+      navigate(`/jobs/${result.id}`)
+    } catch (err) {
+      setError(getErrorMessage(err, "Не удалось сохранить вакансию."))
+      window.scrollTo({ top: 0, behavior: "smooth" })
+    }
   }
 
   const isEditingOwnRecord = Boolean(
@@ -504,7 +545,7 @@ export function VacancyBuilderPage() {
           (employerRecord?.company.name ?? user?.companyName ?? "").trim().toLowerCase())
   )
 
-  if (isEditing && !isEditingOwnRecord) {
+  if (isEditing && existingRecord && !isEditingOwnRecord) {
     return (
       <div className="mx-auto max-w-2xl px-4 py-16 sm:px-6 sm:py-24">
         <div className="surface flex flex-col items-center p-8 text-center sm:p-10">
@@ -694,11 +735,15 @@ export function VacancyBuilderPage() {
               <span className="text-xs text-slate-400">Категория:</span>
               <select
                 aria-label="Категория вакансии"
-                value={draft.categoryId}
+                value={
+                  availableCategories.some((c) => c.id === draft.categoryId)
+                    ? draft.categoryId
+                    : (availableCategories[0]?.id ?? draft.categoryId)
+                }
                 onChange={(e) => patch("categoryId", e.target.value)}
                 className="cursor-pointer bg-transparent text-sm font-[550] text-slate-800 outline-none"
               >
-                {categories.map((cat) => (
+                {availableCategories.map((cat) => (
                   <option key={cat.id} value={cat.id}>
                     {cat.name}
                   </option>

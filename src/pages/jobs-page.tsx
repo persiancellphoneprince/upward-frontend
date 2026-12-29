@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react"
-import { SearchX } from "lucide-react"
+import { AlertCircle, SearchX } from "lucide-react"
 import { useSearchParams } from "react-router"
 
 import { Button } from "@/components/ui/button"
@@ -38,7 +38,7 @@ export function JobsPage() {
     setParams(p, { replace: true })
   }
 
-  const { allJobs } = useJobsStore()
+  const { allJobs, loading, error, refreshJobsCatalog } = useJobsStore()
   const results = useMemo(() => applyFilters(allJobs, filters, sort), [allJobs, filters, sort])
   const tags = getActiveTags(filters)
   const hiddenActive = tags.filter((t) => hiddenTagPrefixes.some((p) => t.id.startsWith(p))).length
@@ -80,7 +80,28 @@ export function JobsPage() {
         </div>
       </div>
 
-      {results.length ? (
+      {error ? (
+        <div
+          role="alert"
+          className="mt-6 flex flex-col items-center rounded-2xl border border-rose-200 bg-rose-50/70 px-6 py-12 text-center"
+        >
+          <AlertCircle className="size-10 text-rose-500" />
+          <h2 className="mt-3 text-lg font-semibold text-rose-900">Ошибка загрузки вакансий</h2>
+          <p className="mt-1 max-w-md text-sm text-rose-700">{error}</p>
+          <Button
+            variant="brand"
+            size="lg"
+            className="mt-5 rounded-xl"
+            onClick={() => void refreshJobsCatalog()}
+          >
+            Повторить
+          </Button>
+        </div>
+      ) : loading && allJobs.length === 0 ? (
+        <div className="surface mt-6 p-10 text-center text-sm text-muted-foreground">
+          Загружаем вакансии…
+        </div>
+      ) : results.length ? (
         <ul className="mt-4 flex flex-col gap-3">
           {results.map((j) => (
             <li key={j.id}><JobCard job={j} /></li>

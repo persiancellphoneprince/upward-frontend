@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react"
-import { ArrowUpRight, MapPin, Search, SearchX, Star, X } from "lucide-react"
+import { AlertCircle, ArrowUpRight, MapPin, Search, SearchX, Star, X } from "lucide-react"
 import { Link } from "react-router"
 
 import { CompanyLogo } from "@/components/shared/company-logo"
@@ -13,7 +13,7 @@ import { cn } from "@/lib/utils"
 type CompanySort = "rating" | "jobs"
 
 export function CompaniesPage() {
-  const { approvedCompanies } = useCompaniesStore()
+  const { approvedCompanies, loading, error, refreshCompanies } = useCompaniesStore()
   const { allJobs } = useJobsStore()
   const [query, setQuery] = useState("")
   const [industry, setIndustry] = useState("Все")
@@ -138,7 +138,28 @@ export function CompaniesPage() {
       </p>
 
       {/* Grid or empty state */}
-      {filtered.length > 0 ? (
+      {error ? (
+        <div
+          role="alert"
+          className="mt-6 flex flex-col items-center rounded-2xl border border-rose-200 bg-rose-50/70 px-6 py-12 text-center"
+        >
+          <AlertCircle className="size-10 text-rose-500" />
+          <h2 className="mt-3 text-lg font-[550] text-rose-900">Ошибка загрузки компаний</h2>
+          <p className="mt-1 max-w-md text-sm text-rose-700">{error}</p>
+          <Button
+            variant="brand"
+            size="lg"
+            className="mt-5 rounded-xl"
+            onClick={() => void refreshCompanies()}
+          >
+            Повторить
+          </Button>
+        </div>
+      ) : loading && approvedCompanies.length === 0 ? (
+        <div className="surface mt-6 p-10 text-center text-sm text-muted-foreground">
+          Загружаем компании…
+        </div>
+      ) : filtered.length > 0 ? (
         <ul className="mt-4 grid grid-cols-1 gap-5 md:grid-cols-2">
           {filtered.map((c) => {
             return (

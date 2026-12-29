@@ -34,16 +34,18 @@ import {
 } from "@/features/companies/lib/companies-store"
 import { SelectField } from "@/features/jobs/components/filter-fields"
 import { useJobsStore } from "@/features/jobs/lib/jobs-store"
+import { getErrorMessage } from "@/lib/api-client"
 import { cn } from "@/lib/utils"
 
 export function AdminDashboardPage() {
   const { user } = useAuth()
-  const { allRecords, approveCompany, rejectCompany } = useCompaniesStore()
+  const { allRecords, adminError, approveCompany, rejectCompany } = useCompaniesStore()
   const { allJobs } = useJobsStore()
 
   const [statusFilter, setStatusFilter] = useState<"all" | CompanyModerationStatus>("pending")
   const [rejectTarget, setRejectTarget] = useState<CompanyRecord | null>(null)
   const [rejectComment, setRejectComment] = useState("")
+  const [actionError, setActionError] = useState<string | null>(null)
 
   const pendingCount = allRecords.filter((r) => r.moderationStatus === "pending").length
   const approvedCount = allRecords.filter((r) => r.moderationStatus === "approved").length
@@ -54,12 +56,26 @@ export function AdminDashboardPage() {
     return r.moderationStatus === statusFilter
   })
 
-  const handleConfirmReject = (e: React.FormEvent) => {
+  const handleConfirmReject = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!rejectTarget) return
-    rejectCompany(rejectTarget.company.id, rejectComment)
-    setRejectTarget(null)
-    setRejectComment("")
+    setActionError(null)
+    try {
+      await rejectCompany(rejectTarget.company.id, rejectComment)
+      setRejectTarget(null)
+      setRejectComment("")
+    } catch (err) {
+      setActionError(getErrorMessage(err, "Не удалось вернуть профиль на доработку."))
+    }
+  }
+
+  const handleApprove = async (companyId: string) => {
+    setActionError(null)
+    try {
+      await approveCompany(companyId)
+    } catch (err) {
+      setActionError(getErrorMessage(err, "Не удалось подтвердить компанию."))
+    }
   }
 
   return (
@@ -121,6 +137,15 @@ export function AdminDashboardPage() {
       </dl>
 
       {/* Main list */}
+      {(actionError || adminError) && (
+        <div
+          role="alert"
+          className="mt-6 rounded-2xl border border-rose-200 bg-rose-50 px-5 py-4 text-sm text-rose-700"
+        >
+          {actionError || adminError}
+        </div>
+      )}
+
       <section className="surface mt-8 p-6 sm:p-8">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -273,7 +298,7 @@ export function AdminDashboardPage() {
                           variant="brand"
                           size="default"
                           className="rounded-xl text-xs"
-                          onClick={() => approveCompany(rec.company.id)}
+                          onClick={() => void handleApprove(rec.company.id)}
                         >
                           <CheckCircle2 className="size-4" />
                           Подтвердить компанию

@@ -24,19 +24,21 @@ export function EmployerCard({ company }: { company: Company }) {
   const excerpt = truncateExcerpt(fullAbout)
 
   return (
-    <section className="surface flex h-full flex-col justify-between p-6 sm:p-7">
-      <div>
+    <section className="surface flex h-full min-w-0 flex-col justify-between overflow-hidden p-6 sm:p-7">
+      <div className="min-w-0">
         <p className="text-xs tracking-wider text-muted-foreground uppercase">О компании</p>
 
         <div className="mt-4 flex items-center gap-3.5">
           <CompanyLogo company={company} className="size-12 rounded-xl" />
           <div className="min-w-0">
             <h3 className="truncate text-lg font-[550] text-foreground">{company.name}</h3>
-            <p className="text-sm text-muted-foreground">{company.industry}</p>
+            <p className="truncate text-sm text-muted-foreground">{company.industry}</p>
           </div>
         </div>
 
-        <p className="mt-4 text-sm leading-relaxed text-muted-foreground">{excerpt}</p>
+        <p className="mt-4 text-sm leading-relaxed wrap-anywhere text-muted-foreground">
+          {excerpt}
+        </p>
       </div>
 
       <div className="mt-6">

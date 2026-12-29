@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import {
   ArrowLeft,
   ArrowRight,
@@ -29,6 +29,7 @@ import { HiringRoadmapTrack } from "@/features/employer/components/hiring-roadma
 import { useCandidatesStore } from "@/features/employer/lib/candidates-store"
 import { useJobsStore } from "@/features/jobs/lib/jobs-store"
 import { ResumePreview } from "@/features/resumes/components/resume-preview"
+import { getErrorMessage } from "@/lib/api-client"
 import { cn } from "@/lib/utils"
 import {
   applicationStatusMeta,
@@ -169,10 +170,42 @@ function computeSkillMatch(
 
 export function EmployerCandidatePage() {
   const { id } = useParams<{ id: string }>()
-  const { findCandidateById, updateCandidate } = useCandidatesStore()
+  const { findCandidateById, fetchCandidateById, updateCandidate } = useCandidatesStore()
   const { findJobById } = useJobsStore()
   const [pendingStageIndex, setPendingStageIndex] = useState<number | null>(null)
+  const [loading, setLoading] = useState(() => !findCandidateById(id) && Boolean(id))
+  const [actionError, setActionError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!id) return
+    let active = true
+    void fetchCandidateById(id)
+      .catch((err) => {
+        if (active) setActionError(getErrorMessage(err, "Не удалось загрузить кандидата."))
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [id, fetchCandidateById])
+
   const candidate = findCandidateById(id)
+  const [nextEventDraft, setNextEventDraft] = useState<string | null>(null)
+  const [notesDraft, setNotesDraft] = useState<string | null>(null)
+  const nextEventValue = nextEventDraft ?? candidate?.nextEvent ?? ""
+  const notesValue = notesDraft ?? candidate?.notes ?? ""
+
+  if (loading && !candidate) {
+    return (
+      <div className="mx-auto max-w-5xl px-4 py-16 sm:px-6">
+        <div className="surface p-8 text-center text-sm text-muted-foreground">
+          Загружаем карточку кандидата…
+        </div>
+      </div>
+    )
+  }
 
   if (!candidate) {
     return (
@@ -209,30 +242,50 @@ export function EmployerCandidatePage() {
     setPendingStageIndex(nextIndex)
   }
 
-  const confirmStageChange = () => {
+  const confirmStageChange = async () => {
     if (pendingStageIndex === null) return
     const stage = hiringStages[pendingStageIndex]
     if (!stage) return
-    updateCandidate(candidate.id, {
-      stageIndex: pendingStageIndex,
-      status: stage.mappedStatus,
-      stageDates: {
-        ...candidate.stageDates,
-        [stage.id]: candidate.stageDates?.[stage.id] ?? "Сегодня",
-      },
-    })
-    setPendingStageIndex(null)
+    setActionError(null)
+    try {
+      await updateCandidate(candidate.id, {
+        stageIndex: pendingStageIndex,
+        status: stage.mappedStatus,
+        stageDates: {
+          ...candidate.stageDates,
+          [stage.id]: candidate.stageDates?.[stage.id] ?? "Сегодня",
+        },
+      })
+      setPendingStageIndex(null)
+    } catch (err) {
+      setActionError(getErrorMessage(err, "Не удалось обновить этап кандидата."))
+      setPendingStageIndex(null)
+    }
   }
 
   const pendingStage =
     pendingStageIndex !== null ? hiringStages[pendingStageIndex] ?? null : null
 
-  const handleToggleReject = () => {
-    if (isRejected) {
-      const stage = hiringStages[candidate.stageIndex] ?? hiringStages[0]
-      updateCandidate(candidate.id, { status: stage.mappedStatus })
-    } else {
-      updateCandidate(candidate.id, { status: "rejected" })
+  const handleToggleReject = async () => {
+    setActionError(null)
+    try {
+      if (isRejected) {
+        const stage = hiringStages[candidate.stageIndex] ?? hiringStages[0]
+        await updateCandidate(candidate.id, { status: stage.mappedStatus })
+      } else {
+        await updateCandidate(candidate.id, { status: "rejected" })
+      }
+    } catch (err) {
+      setActionError(getErrorMessage(err, "Не удалось обновить статус кандидата."))
+    }
+  }
+
+  const handleSaveNotesField = async (patch: { nextEvent?: string; notes?: string }) => {
+    setActionError(null)
+    try {
+      await updateCandidate(candidate.id, patch)
+    } catch (err) {
+      setActionError(getErrorMessage(err, "Не удалось сохранить изменения."))
     }
   }
 
@@ -277,6 +330,14 @@ export function EmployerCandidatePage() {
       </nav>
 
       {/* 1. Candidate Header */}
+      {actionError && (
+        <div
+          role="alert"
+          className="mb-5 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700"
+        >
+          {actionError}
+        </div>
+      )}
       <header className="surface p-6 sm:p-8">
         {/* Top meta row */}
         <div className="flex flex-wrap items-center gap-2">
@@ -429,9 +490,18 @@ export function EmployerCandidatePage() {
               Ближайшее событие / дата этапа
             </span>
             <Input
-              value={candidate.nextEvent ?? ""}
+              value={nextEventValue}
               disabled={isCompleted}
-              onChange={(e) => updateCandidate(candidate.id, { nextEvent: e.target.value })}
+              onChange={(e) => setNextEventDraft(e.target.value)}
+              onBlur={() => {
+                if (nextEventDraft !== null && nextEventDraft !== (candidate.nextEvent ?? "")) {
+                  void handleSaveNotesField({ nextEvent: nextEventDraft }).finally(() =>
+                    setNextEventDraft(null)
+                  )
+                } else {
+                  setNextEventDraft(null)
+                }
+              }}
               placeholder={isCompleted ? "Не указано" : "Например, 2-е интервью · Чт, 15:00"}
               className="h-10 rounded-xl bg-white disabled:cursor-default disabled:bg-slate-50 disabled:opacity-80"
             />
@@ -443,9 +513,18 @@ export function EmployerCandidatePage() {
               Заметка рекрутера
             </span>
             <Input
-              value={candidate.notes ?? ""}
+              value={notesValue}
               disabled={isCompleted}
-              onChange={(e) => updateCandidate(candidate.id, { notes: e.target.value })}
+              onChange={(e) => setNotesDraft(e.target.value)}
+              onBlur={() => {
+                if (notesDraft !== null && notesDraft !== (candidate.notes ?? "")) {
+                  void handleSaveNotesField({ notes: notesDraft }).finally(() =>
+                    setNotesDraft(null)
+                  )
+                } else {
+                  setNotesDraft(null)
+                }
+              }}
               placeholder={isCompleted ? "Заметок нет" : "Комментарий по итогам этапа…"}
               className="h-10 rounded-xl bg-white disabled:cursor-default disabled:bg-slate-50 disabled:opacity-80"
             />

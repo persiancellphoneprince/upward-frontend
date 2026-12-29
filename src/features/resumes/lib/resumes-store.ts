@@ -1,7 +1,8 @@
 import { useSyncExternalStore } from "react"
 
-import { mockResumes } from "@/data/mock/resumes"
-import { defaultResumeDraft, type ResumeDraft, type ResumeTemplate } from "@/types/resume"
+import { getCurrentAuthUser, onAuthChange } from "@/features/auth/lib/auth-store"
+import { ApiError, apiRequest, getErrorMessage } from "@/lib/api-client"
+import type { ResumeDraft, ResumeTemplate } from "@/types/resume"
 
 export interface StoredResume {
   id: string
@@ -14,150 +15,157 @@ export interface StoredResume {
   draft: ResumeDraft
 }
 
-const STORAGE_KEY = "upward.resumes.v1"
-
-function seedResumes(): StoredResume[] {
-  return mockResumes.map((r, idx) => ({
-    id: r.id,
-    title: r.title,
-    updatedAt: r.updatedAt,
-    experience: r.experience,
-    skills: r.skills,
-    visible: true,
-    template: "modern",
-    draft:
-      idx === 0
-        ? {
-            ...defaultResumeDraft,
-            desiredRole: r.title,
-            totalExperience: r.experience,
-            skills: r.skills,
-          }
-        : {
-            ...defaultResumeDraft,
-            desiredRole: r.title,
-            totalExperience: r.experience,
-            skills: r.skills,
-            experience: [
-              {
-                id: `exp-${r.id}`,
-                company: idx === 1 ? "Pixel Craft" : "Стажировка и пет-проекты",
-                role: r.title,
-                period: idx === 1 ? "2023 — настоящее время" : "2024 — настоящее время",
-                description:
-                  idx === 1
-                    ? "Проектирование интерфейсов, дизайн-систем и интерактивных прототипов в Figma."
-                    : "Учебные и коммерческие задачи, работа с данными и командная разработка.",
-              },
-            ],
-            about: `Специализируюсь на направлении «${r.title}». Открыт к новым задачам и росту в продуктовой команде.`,
-          },
-  }))
+interface ResumesState {
+  resumes: StoredResume[]
+  loading: boolean
+  loaded: boolean
+  error: string | null
 }
 
-function load(): StoredResume[] {
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY)
-    if (!raw) return seedResumes()
-    const parsed = JSON.parse(raw) as StoredResume[]
-    if (!Array.isArray(parsed) || parsed.length === 0) return seedResumes()
-    return parsed
-  } catch {
-    return seedResumes()
-  }
+let state: ResumesState = {
+  resumes: [],
+  loading: false,
+  loaded: false,
+  error: null,
 }
 
-let snapshot: StoredResume[] = load()
 const listeners = new Set<() => void>()
 
-function commit(next: StoredResume[]) {
-  snapshot = next
-  try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
-  } catch {
-    // ignore storage errors
-  }
+function setState(patch: Partial<ResumesState>) {
+  state = { ...state, ...patch }
   listeners.forEach((l) => l())
 }
 
-function subscribe(listener: () => void) {
-  listeners.add(listener)
-  const onStorage = (e: StorageEvent) => {
-    if (e.key === STORAGE_KEY) {
-      snapshot = load()
-      listener()
-    }
+export async function refreshResumes(): Promise<StoredResume[]> {
+  const user = getCurrentAuthUser()
+  if (!user || user.role !== "seeker") {
+    setState({ resumes: [], loading: false, loaded: false, error: null })
+    return []
   }
-  window.addEventListener("storage", onStorage)
-  return () => {
-    listeners.delete(listener)
-    window.removeEventListener("storage", onStorage)
+
+  setState({ loading: true, error: null })
+  try {
+    const res = await apiRequest<{ items: StoredResume[] }>("/api/me/resumes", {
+      method: "GET",
+    })
+    const items = Array.isArray(res?.items) ? res.items : []
+    setState({ resumes: items, loading: false, loaded: true, error: null })
+    return items
+  } catch (err) {
+    if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+      setState({ resumes: [], loading: false, loaded: true, error: null })
+      return []
+    }
+    setState({
+      loading: false,
+      loaded: true,
+      error: getErrorMessage(err, "Не удалось загрузить резюме."),
+    })
+    return []
   }
 }
 
-const getSnapshot = () => snapshot
+onAuthChange((user) => {
+  if (user?.role === "seeker") {
+    void refreshResumes()
+  } else {
+    setState({ resumes: [], loading: false, loaded: false, error: null })
+  }
+})
+
+function ensureLoaded() {
+  const user = getCurrentAuthUser()
+  if (user?.role === "seeker" && !state.loaded && !state.loading) {
+    void refreshResumes()
+  }
+}
+
+function subscribe(listener: () => void) {
+  ensureLoaded()
+  listeners.add(listener)
+  return () => {
+    listeners.delete(listener)
+  }
+}
+
+const getSnapshot = () => state
 
 function findResumeById(id: string | null | undefined): StoredResume | undefined {
   if (!id) return undefined
-  return snapshot.find((r) => r.id === id)
+  return state.resumes.find((r) => r.id === id)
 }
 
-function saveResume(payload: {
+async function saveResume(payload: {
   id?: string
   draft: ResumeDraft
   template: ResumeTemplate
-}): StoredResume {
-  const title = payload.draft.desiredRole.trim() || "Новое резюме"
-  const experience = payload.draft.totalExperience?.trim() || "Опыт в резюме"
-  const existing = payload.id ? snapshot.find((r) => r.id === payload.id) : undefined
+  visible?: boolean
+}): Promise<StoredResume> {
+  const isUpdate = Boolean(payload.id)
+  const path = isUpdate
+    ? `/api/me/resumes/${encodeURIComponent(payload.id!)}`
+    : "/api/me/resumes"
+  const method = isUpdate ? "PUT" : "POST"
 
-  const record: StoredResume = {
-    id: existing?.id ?? `res-${Date.now().toString(36)}`,
-    title,
-    updatedAt: "Обновлено только что",
-    experience,
-    skills: payload.draft.skills.length > 0 ? payload.draft.skills : ["Коммуникации"],
-    visible: existing?.visible ?? true,
-    template: payload.template,
-    draft: payload.draft,
-  }
+  const res = await apiRequest<{ resume: StoredResume }>(path, {
+    method,
+    body: {
+      draft: payload.draft,
+      template: payload.template,
+      ...(payload.visible !== undefined ? { visible: payload.visible } : {}),
+    },
+  })
+  const record = res.resume
+  const next = state.resumes.some((r) => r.id === record.id)
+    ? state.resumes.map((r) => (r.id === record.id ? record : r))
+    : [record, ...state.resumes]
 
-  const next = existing
-    ? snapshot.map((r) => (r.id === existing.id ? record : r))
-    : [record, ...snapshot]
-
-  commit(next)
+  setState({ resumes: next, loaded: true })
   return record
 }
 
-function toggleResumeVisibility(id: string) {
-  commit(snapshot.map((r) => (r.id === id ? { ...r, visible: !r.visible } : r)))
-}
-
-function duplicateResume(id: string) {
-  const target = snapshot.find((r) => r.id === id)
+async function toggleResumeVisibility(id: string): Promise<void> {
+  const target = state.resumes.find((r) => r.id === id)
   if (!target) return
-  const copy: StoredResume = {
-    ...target,
-    id: `res-${Date.now().toString(36)}`,
-    title: `${target.title} (копия)`,
-    updatedAt: "Создано только что",
-    draft: {
-      ...target.draft,
-      desiredRole: `${target.draft.desiredRole} (копия)`,
-    },
-  }
-  commit([copy, ...snapshot])
+  const nextVisible = !target.visible
+  const res = await apiRequest<{ resume: StoredResume }>(
+    `/api/me/resumes/${encodeURIComponent(id)}/visibility`,
+    {
+      method: "PATCH",
+      body: { visible: nextVisible },
+    }
+  )
+  const updated = res?.resume ?? { ...target, visible: nextVisible }
+  setState({
+    resumes: state.resumes.map((r) => (r.id === id ? updated : r)),
+  })
 }
 
-function deleteResume(id: string) {
-  commit(snapshot.filter((r) => r.id !== id))
+async function duplicateResume(id: string): Promise<StoredResume | null> {
+  const res = await apiRequest<{ resume: StoredResume }>(
+    `/api/me/resumes/${encodeURIComponent(id)}/duplicate`,
+    { method: "POST", body: {} }
+  )
+  if (!res?.resume) return null
+  setState({ resumes: [res.resume, ...state.resumes] })
+  return res.resume
+}
+
+async function deleteResume(id: string): Promise<void> {
+  await apiRequest<void>(`/api/me/resumes/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  })
+  setState({ resumes: state.resumes.filter((r) => r.id !== id) })
 }
 
 export function useResumesStore() {
-  const resumes = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
+  const s = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
   return {
-    resumes,
+    resumes: s.resumes,
+    loading: s.loading,
+    loaded: s.loaded,
+    error: s.error,
+    refreshResumes,
     findResumeById,
     saveResume,
     toggleResumeVisibility,

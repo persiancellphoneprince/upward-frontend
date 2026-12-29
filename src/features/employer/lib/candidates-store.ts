@@ -1,177 +1,158 @@
 import { useSyncExternalStore } from "react"
 
-import { initialEmployerCandidates } from "@/data/mock/dashboard"
-import { syncApplicationFromCandidate } from "@/features/applications/lib/applications-store"
-import type { AuthUser } from "@/features/auth/lib/auth-store"
+import { getCurrentAuthUser, onAuthChange } from "@/features/auth/lib/auth-store"
+import { ApiError, apiRequest, getErrorMessage } from "@/lib/api-client"
 import type { EmployerCandidate } from "@/types/dashboard"
-import type { Job } from "@/types/job"
-import type { ResumeDraft } from "@/types/resume"
 
-const STORAGE_KEY = "upward.employer.candidates"
-
-function normalizeSeed(c: EmployerCandidate): EmployerCandidate {
-  const fallback = initialEmployerCandidates.find((seed) => seed.id === c.id)
-  return {
-    ...fallback,
-    ...c,
-    companyId: c.companyId ?? fallback?.companyId ?? "c1",
-    companyName: c.companyName ?? fallback?.companyName ?? "Skyline Tech",
-    stageIndex: typeof c.stageIndex === "number" ? c.stageIndex : (fallback?.stageIndex ?? 0),
-    resume: c.resume ?? fallback?.resume,
-  }
+interface CandidatesState {
+  candidates: EmployerCandidate[]
+  loading: boolean
+  loaded: boolean
+  error: string | null
 }
 
-function load(): EmployerCandidate[] {
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY)
-    if (!raw) return initialEmployerCandidates.map(normalizeSeed)
-    const parsed = JSON.parse(raw) as EmployerCandidate[]
-    if (!Array.isArray(parsed) || parsed.length === 0) {
-      return initialEmployerCandidates.map(normalizeSeed)
-    }
-    return parsed.map(normalizeSeed)
-  } catch {
-    return initialEmployerCandidates.map(normalizeSeed)
-  }
+let state: CandidatesState = {
+  candidates: [],
+  loading: false,
+  loaded: false,
+  error: null,
 }
 
-let snapshot: EmployerCandidate[] = load()
 const listeners = new Set<() => void>()
 
-function commit(next: EmployerCandidate[]) {
-  snapshot = next
-  try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
-  } catch {
-    // ignore storage errors
-  }
+function setState(patch: Partial<CandidatesState>) {
+  state = { ...state, ...patch }
   listeners.forEach((l) => l())
 }
 
-function subscribe(listener: () => void) {
-  listeners.add(listener)
-  const onStorage = (e: StorageEvent) => {
-    if (e.key === STORAGE_KEY) {
-      snapshot = load()
-      listener()
-    }
+export async function refreshCandidates(): Promise<EmployerCandidate[]> {
+  const user = getCurrentAuthUser()
+  if (!user || user.role !== "employer") {
+    setState({ candidates: [], loading: false, loaded: false, error: null })
+    return []
   }
-  window.addEventListener("storage", onStorage)
+
+  setState({ loading: true, error: null })
+  try {
+    const res = await apiRequest<{ items: EmployerCandidate[]; total?: number }>(
+      "/api/employer/candidates",
+      { method: "GET", query: { limit: 100 } }
+    )
+    const items = Array.isArray(res?.items) ? res.items : []
+    setState({ candidates: items, loading: false, loaded: true, error: null })
+    return items
+  } catch (err) {
+    if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+      setState({ candidates: [], loading: false, loaded: true, error: null })
+      return []
+    }
+    setState({
+      loading: false,
+      loaded: true,
+      error: getErrorMessage(err, "Не удалось загрузить отклики кандидатов."),
+    })
+    return []
+  }
+}
+
+export async function fetchCandidateById(id: string): Promise<EmployerCandidate | null> {
+  try {
+    const res = await apiRequest<{ candidate: EmployerCandidate }>(
+      `/api/employer/candidates/${encodeURIComponent(id)}`,
+      { method: "GET" }
+    )
+    if (!res?.candidate) return null
+    const cand = res.candidate
+    const exists = state.candidates.some((c) => c.id === cand.id)
+    setState({
+      candidates: exists
+        ? state.candidates.map((c) => (c.id === cand.id ? cand : c))
+        : [cand, ...state.candidates],
+    })
+    return cand
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 404) return null
+    throw err
+  }
+}
+
+onAuthChange((user) => {
+  if (user?.role === "employer") {
+    void refreshCandidates()
+  } else {
+    setState({ candidates: [], loading: false, loaded: false, error: null })
+  }
+})
+
+function ensureLoaded() {
+  const user = getCurrentAuthUser()
+  if (user?.role === "employer" && !state.loaded && !state.loading) {
+    void refreshCandidates()
+  }
+}
+
+function subscribe(listener: () => void) {
+  ensureLoaded()
+  listeners.add(listener)
   return () => {
     listeners.delete(listener)
-    window.removeEventListener("storage", onStorage)
   }
 }
 
-const getSnapshot = () => snapshot
+const getSnapshot = () => state
 
-export function upsertCandidateFromApplication(params: {
-  applicationId: string
-  job: Job
-  user: AuthUser
-  resumeTitle: string
-  resumeDraft?: ResumeDraft
-  coverLetter: string
-}) {
-  const { applicationId, job, user, resumeTitle, resumeDraft, coverLetter } = params
-  const draft = resumeDraft
-  const fullName =
-    draft && (draft.firstName || draft.lastName)
-      ? `${draft.firstName} ${draft.lastName}`.trim()
-      : user.fullName
+async function updateCandidate(
+  id: string,
+  patch: Partial<EmployerCandidate>
+): Promise<void> {
+  const target = state.candidates.find((c) => c.id === id)
+  if (!target) return
+  const appId = target.applicationId ?? target.id
 
-  const candidate: EmployerCandidate = {
-    id: `cand-app-${applicationId}`,
-    applicationId,
-    companyId: job.companyId,
-    companyName: job.companyName,
-    name: fullName,
-    role: draft?.desiredRole || resumeTitle,
-    jobId: job.id,
-    vacancyTitle: job.title,
-    experience: draft?.totalExperience || "Опыт в резюме",
-    city: draft?.city || job.city,
-    appliedAt: "Сегодня, только что",
-    match: 90,
-    status: "sent",
-    stageIndex: 0,
-    stageDates: { applied: "Сегодня" },
-    salaryExpectation: draft?.desiredSalary || undefined,
-    email: draft?.email || user.email,
-    telegram: draft?.telegram || undefined,
-    coverLetter: coverLetter.trim() || undefined,
-    resume: draft
-      ? {
-          title: draft.desiredRole || resumeTitle,
-          about: draft.about,
-          experience: draft.experience.map((e) => ({
-            company: e.company,
-            role: e.role,
-            period: e.period,
-            summary: e.description,
-          })),
-          education: draft.education.map((e) => ({
-            institution: e.institution,
-            degree: e.degree,
-            year: e.year,
-          })),
-          languages: draft.languages.map((l) => ({
-            name: l.name,
-            level: l.level,
-          })),
-          links: draft.extras
-            .filter((ex) => ex.link)
-            .map((ex) => ({ label: ex.title || ex.type, url: ex.link })),
-        }
-      : undefined,
-    skills: draft?.skills.length ? draft.skills : ["Коммуникации"],
-  }
+  const hasStagePatch =
+    patch.status !== undefined ||
+    patch.stageIndex !== undefined ||
+    patch.stageDates !== undefined ||
+    patch.nextEvent !== undefined
 
-  const next = [candidate, ...snapshot.filter((c) => c.applicationId !== applicationId)]
-  commit(next)
-}
-
-export function removeCandidateByApplication(match: { applicationId?: string; jobId?: string }) {
-  commit(
-    snapshot.filter((c) => {
-      if (match.applicationId && c.applicationId === match.applicationId) return false
-      if (match.jobId && c.applicationId && c.jobId === match.jobId) return false
-      return true
+  if (hasStagePatch) {
+    await apiRequest(`/api/employer/applications/${encodeURIComponent(appId)}/stage`, {
+      method: "PATCH",
+      body: {
+        stageIndex: patch.stageIndex ?? target.stageIndex,
+        status: patch.status ?? target.status,
+        ...(patch.stageDates !== undefined ? { stageDates: patch.stageDates } : {}),
+        ...(patch.nextEvent !== undefined ? { nextEvent: patch.nextEvent } : {}),
+      },
     })
-  )
-}
-
-function updateCandidate(id: string, patch: Partial<EmployerCandidate>) {
-  const target = snapshot.find((c) => c.id === id)
-  commit(snapshot.map((c) => (c.id === id ? { ...c, ...patch } : c)))
-  if (
-    target &&
-    (patch.status !== undefined ||
-      patch.stageIndex !== undefined ||
-      patch.stageDates !== undefined ||
-      patch.nextEvent !== undefined)
-  ) {
-    syncApplicationFromCandidate(
-      { applicationId: target.applicationId, jobId: target.jobId },
-      {
-        status: patch.status,
-        stageIndex: patch.stageIndex,
-        stageDates: patch.stageDates,
-        nextEvent: patch.nextEvent,
-      }
-    )
   }
+
+  if (patch.notes !== undefined) {
+    await apiRequest(`/api/employer/applications/${encodeURIComponent(appId)}/notes`, {
+      method: "PATCH",
+      body: { notes: patch.notes },
+    })
+  }
+
+  setState({
+    candidates: state.candidates.map((c) => (c.id === id ? { ...c, ...patch } : c)),
+  })
 }
 
 function findCandidateById(id: string | undefined): EmployerCandidate | undefined {
   if (!id) return undefined
-  return snapshot.find((c) => c.id === id)
+  return state.candidates.find((c) => c.id === id)
 }
 
 export function useCandidatesStore() {
-  const candidates = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
+  const s = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
   return {
-    candidates,
+    candidates: s.candidates,
+    loading: s.loading,
+    loaded: s.loaded,
+    error: s.error,
+    refreshCandidates,
+    fetchCandidateById,
     findCandidateById,
     updateCandidate,
   }

@@ -19,6 +19,7 @@ import { cn } from "@/lib/utils"
 interface LoginErrors {
   email?: string
   password?: string
+  form?: string
 }
 
 export function LoginPage() {
@@ -33,7 +34,7 @@ export function LoginPage() {
   const [submitting, setSubmitting] = useState(false)
   const [resetHint, setResetHint] = useState(false)
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     const nextErrors: LoginErrors = {
       email: validateEmail(email),
@@ -47,20 +48,28 @@ export function LoginPage() {
 
     setErrors({})
     setSubmitting(true)
-    window.setTimeout(() => {
-      const result = login(email, password, remember)
-      setSubmitting(false)
+    const result = await login(email, password, remember)
+    setSubmitting(false)
 
-      if (!result.ok) {
-        setErrors({ [result.field ?? "email"]: result.error })
-        return
+    if (!result.ok) {
+      if (result.fields) {
+        setErrors({
+          email: result.fields.email,
+          password: result.fields.password,
+          form: !result.fields.email && !result.fields.password ? result.error : undefined,
+        })
+      } else if (result.field === "email" || result.field === "password") {
+        setErrors({ [result.field]: result.error })
+      } else {
+        setErrors({ form: result.error })
       }
+      return
+    }
 
-      // only follow same-site paths from ?next=
-      const next = params.get("next")
-      const safeNext = next && next.startsWith("/") && !next.startsWith("//") ? next : null
-      navigate(safeNext ?? cabinetPath(result.user.role), { replace: true })
-    }, 350)
+    // only follow same-site paths from ?next=
+    const next = params.get("next")
+    const safeNext = next && next.startsWith("/") && !next.startsWith("//") ? next : null
+    navigate(safeNext ?? cabinetPath(result.user.role), { replace: true })
   }
 
   return (
@@ -100,7 +109,7 @@ export function LoginPage() {
               size="lg"
               className="rounded-xl border-sky-200 bg-white"
               onClick={() => {
-                logout()
+                void logout()
                 setPassword("")
               }}
             >
@@ -174,6 +183,15 @@ export function LoginPage() {
             <p className="rounded-xl border border-sky-200/80 bg-sky-50 px-3.5 py-2.5 text-xs leading-relaxed text-brand-strong">
               Восстановление пароля появится после подключения backend.
             </p>
+          )}
+
+          {errors.form && (
+            <div
+              role="alert"
+              className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700"
+            >
+              {errors.form}
+            </div>
           )}
 
           <Button
